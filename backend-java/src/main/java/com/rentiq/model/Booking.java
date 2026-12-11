@@ -1,5 +1,8 @@
 package com.rentiq.model;
 
+import java.sql.Timestamp;
+import java.time.LocalDate;
+
 public class Booking {
 
     private static int idCounter = 1000;
@@ -8,6 +11,9 @@ public class Booking {
     private String bookingId;
     private Customer customer;
     private Vehicle vehicle;
+    private LocalDate startDate;
+    private LocalDate endDate;
+    private Timestamp bookingDate;
     private int rentalDays;
     private double totalAmount;
     private String bookingStatus;
@@ -72,6 +78,30 @@ public class Booking {
         this.totalAmount = calculateRentalCost();
     }
 
+    public LocalDate getStartDate() {
+        return this.startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public LocalDate getEndDate() {
+        return this.endDate;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+    }
+
+    public Timestamp getBookingDate() {
+        return this.bookingDate;
+    }
+
+    public void setBookingDate(Timestamp bookingDate) {
+        this.bookingDate = bookingDate;
+    }
+
     public int getRentalDays() {
         return this.rentalDays;
     }
@@ -101,15 +131,21 @@ public class Booking {
         System.out.println("================ Booking Summary ================");
         System.out.println("Booking ID     : " + this.bookingId);
         System.out.println("Status         : " + this.bookingStatus);
+        if (this.bookingDate != null) {
+            System.out.println("Booking Date   : " + this.bookingDate.toLocalDateTime().toLocalDate());
+        }
         if (this.customer != null) {
             System.out.println("Customer       : " + this.customer.getName() + " (ID: " + this.customer.getUserId() + ")");
             System.out.println("Driving License: " + this.customer.getDrivingLicenseNumber());
             System.out.println("Contact Phone  : " + this.customer.getPhoneNumber());
         }
         if (this.vehicle != null) {
-            System.out.println("Vehicle        : " + this.vehicle.getBrand() + " " + this.vehicle.getModel() + " (" + this.vehicle.getCategory() + ")");
+            System.out.println("Vehicle        : " + this.vehicle.getName() + " [" + this.vehicle.getVehicleId() + "] (" + this.vehicle.getCategory() + ")");
             System.out.println("Plate Number   : " + this.vehicle.getRegistrationNumber());
-            System.out.println("Rate Per Day   : $" + this.vehicle.getPricePerDay());
+            System.out.println("Rate Per Day   : $" + String.format("%.2f", this.vehicle.getPricePerDay()));
+        }
+        if (this.startDate != null && this.endDate != null) {
+            System.out.println("Rental Dates   : " + this.startDate + " to " + this.endDate);
         }
         System.out.println("Rental Duration: " + this.rentalDays + " day(s)");
         System.out.println("Total Amount   : $" + String.format("%.2f", this.totalAmount));

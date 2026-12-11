@@ -2,16 +2,19 @@ package com.rentiq.model;
 
 public abstract class Vehicle implements Comparable<Vehicle> {
     private String vehicleId;
+    private String name;
     private String brand;
     private String model;
     private String category;
     private String registrationNumber;
     private double pricePerDay;
     private boolean available;
+    private String availabilityStatus;
     private double rating;
 
     public Vehicle() {
         this.available = true;
+        this.availabilityStatus = "AVAILABLE";
         this.rating = 5.0;
     }
 
@@ -34,6 +37,7 @@ public abstract class Vehicle implements Comparable<Vehicle> {
         this.registrationNumber = registrationNumber;
         this.pricePerDay = pricePerDay;
         this.available = available;
+        this.availabilityStatus = available ? "AVAILABLE" : "RENTED";
         this.rating = rating;
     }
 
@@ -49,6 +53,9 @@ public abstract class Vehicle implements Comparable<Vehicle> {
     }
 
     public String getName() {
+        if (this.name != null && !this.name.trim().isEmpty()) {
+            return this.name;
+        }
         if (this.brand != null && this.model != null) {
             return this.brand + " " + this.model;
         } else if (this.brand != null) {
@@ -59,9 +66,14 @@ public abstract class Vehicle implements Comparable<Vehicle> {
         return "";
     }
 
+    public void setName(String name) {
+        this.name = name;
+    }
+
     public boolean bookVehicle() {
         if (this.available) {
             this.available = false;
+            this.availabilityStatus = "RENTED";
             return true;
         }
         return false;
@@ -70,6 +82,7 @@ public abstract class Vehicle implements Comparable<Vehicle> {
     public boolean cancelBooking() {
         if (!this.available) {
             this.available = true;
+            this.availabilityStatus = "AVAILABLE";
             return true;
         }
         return false;
@@ -135,6 +148,28 @@ public abstract class Vehicle implements Comparable<Vehicle> {
 
     public void setAvailable(boolean available) {
         this.available = available;
+        if (available) {
+            this.availabilityStatus = "AVAILABLE";
+        } else if (!"MAINTENANCE".equalsIgnoreCase(this.availabilityStatus)) {
+            this.availabilityStatus = "RENTED";
+        }
+    }
+
+    public String getAvailabilityStatus() {
+        if (this.availabilityStatus != null && !this.availabilityStatus.isEmpty()) {
+            return this.availabilityStatus;
+        }
+        return this.available ? "AVAILABLE" : "RENTED";
+    }
+
+    public void setAvailabilityStatus(String availabilityStatus) {
+        if (availabilityStatus == null || availabilityStatus.trim().isEmpty()) {
+            this.availabilityStatus = "AVAILABLE";
+            this.available = true;
+            return;
+        }
+        this.availabilityStatus = availabilityStatus.trim().toUpperCase();
+        this.available = "AVAILABLE".equalsIgnoreCase(this.availabilityStatus);
     }
 
     public double getRating() {
@@ -146,7 +181,7 @@ public abstract class Vehicle implements Comparable<Vehicle> {
     }
 
     public void updateAvailability(boolean available) {
-        this.available = available;
+        setAvailable(available);
     }
 
     public void displayVehicleDetails() {

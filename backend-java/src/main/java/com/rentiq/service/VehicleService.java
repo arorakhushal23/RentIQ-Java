@@ -6,9 +6,11 @@ import com.rentiq.model.Car;
 import com.rentiq.model.Vehicle;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -289,6 +291,369 @@ public class VehicleService {
         return list;
     }
 
+    public List<Vehicle> getVehiclesByAvailabilityFromDatabase(boolean availableOnly) throws SQLException {
+        List<Vehicle> list = new ArrayList<>();
+        String sql = availableOnly
+                ? "SELECT * FROM vehicles WHERE availability_status = 'AVAILABLE' ORDER BY vehicle_id ASC"
+                : "SELECT * FROM vehicles WHERE availability_status <> 'AVAILABLE' ORDER BY vehicle_id ASC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql);
+             ResultSet rs = pstmt.executeQuery()) {
+
+            while (rs.next()) {
+                list.add(mapResultSetToVehicle(rs));
+            }
+        }
+
+        return list;
+    }
+
+    public Vehicle getVehicleById(String vehicleId) throws SQLException {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            return null;
+        }
+
+        String sql = "SELECT * FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setString(1, vehicleId.trim());
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) {
+                    return mapResultSetToVehicle(rs);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public void addVehicle(Vehicle vehicle) throws Exception {
+        validateVehicleData(vehicle);
+
+        String cleanId = vehicle.getVehicleId().trim().toUpperCase();
+        String cleanReg = vehicle.getRegistrationNumber().trim().toUpperCase();
+        String status = vehicle.getAvailabilityStatus();
+        if (!"AVAILABLE".equals(status) && !"MAINTENANCE".equals(status)) {
+            throw new Exception("Validation Failed: New vehicle status must be AVAILABLE or MAINTENANCE.");
+        }
+
+        String insertSql = "INSERT INTO vehicles "
+                + "(vehicle_id, name, vehicle_type, brand, model, category, registration_number, "
+                + "price_per_day, rating, availability_status, seating_capacity, fuel_type, "
+                + "engine_capacity_cc, helmet_included) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            if (vehicleIdExists(conn, cleanId)) {
+                throw new Exception("Duplicate Vehicle ID: Vehicle '" + cleanId + "' already exists.");
+            }
+            if (registrationExists(conn, cleanReg, null)) {
+                throw new Exception("Duplicate Registration Number: '" + cleanReg + "' is already registered.");
+            }
+
+            try (PreparedStatement pstmt = conn.prepareStatement(insertSql)) {
+                pstmt.setString(1, cleanId);
+                pstmt.setString(2, vehicle.getName().trim());
+                pstmt.setString(3, (vehicle instanceof Bike) ? "Bike" : "Car");
+                pstmt.setString(4, vehicle.getBrand().trim());
+                pstmt.setString(5, vehicle.getModel().trim());
+                pstmt.setString(6, (vehicle instanceof Bike) ? "Bike" : "Car");
+                pstmt.setString(7, cleanReg);
+                pstmt.setDouble(8, vehicle.getPricePerDay());
+                pstmt.setDouble(9, vehicle.getRating());
+                pstmt.setString(10, status);
+
+                if (vehicle instanceof Car) {
+                    Car car = (Car) vehicle;
+                    pstmt.setInt(11, car.getSeatingCapacity());
+                    pstmt.setString(12, car.getFuelType().trim());
+                    pstmt.setNull(13, Types.INTEGER);
+                    pstmt.setNull(14, Types.BOOLEAN);
+                } else {
+                    Bike bike = (Bike) vehicle;
+                    pstmt.setNull(11, Types.INTEGER);
+                    pstmt.setNull(12, Types.VARCHAR);
+                    pstmt.setInt(13, bike.getEngineCapacityCc());
+                    pstmt.setBoolean(14, bike.isHelmetIncluded());
+                }
+
+                if (pstmt.executeUpdate() != 1) {
+                    throw new SQLException("Failed to insert vehicle into database.");
+                }
+            }
+        }
+
+        loadVehiclesFromDatabase();
+    }
+
+    public void updateVehicle(Vehicle vehicle) throws Exception {
+        validateVehicleData(vehicle);
+
+        String cleanId = vehicle.getVehicleId().trim().toUpperCase();
+        String cleanReg = vehicle.getRegistrationNumber().trim().toUpperCase();
+
+        String updateSql = "UPDATE vehicles SET name = ?, brand = ?, model = ?, "
+                + "registration_number = ?, price_per_day = ?, rating = ?, "
+                + "seating_capacity = ?, fuel_type = ?, engine_capacity_cc = ?, helmet_included = ? "
+                + "WHERE UPPER(vehicle_id) = UPPER(?)";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            if (!vehicleIdExists(conn, cleanId)) {
+                throw new Exception("Update Failed: Vehicle '" + cleanId + "' was not found.");
+            }
+            if (registrationExists(conn, cleanReg, cleanId)) {
+                throw new Exception("Duplicate Registration Number: '" + cleanReg + "' belongs to another vehicle.");
+            }
+
+            try (PreparedStatement pstmt = conn.prepareStatement(updateSql)) {
+                pstmt.setString(1, vehicle.getName().trim());
+                pstmt.setString(2, vehicle.getBrand().trim());
+                pstmt.setString(3, vehicle.getModel().trim());
+                pstmt.setString(4, cleanReg);
+                pstmt.setDouble(5, vehicle.getPricePerDay());
+                pstmt.setDouble(6, vehicle.getRating());
+
+                if (vehicle instanceof Car) {
+                    Car car = (Car) vehicle;
+                    pstmt.setInt(7, car.getSeatingCapacity());
+                    pstmt.setString(8, car.getFuelType().trim());
+                    pstmt.setNull(9, Types.INTEGER);
+                    pstmt.setNull(10, Types.BOOLEAN);
+                } else {
+                    Bike bike = (Bike) vehicle;
+                    pstmt.setNull(7, Types.INTEGER);
+                    pstmt.setNull(8, Types.VARCHAR);
+                    pstmt.setInt(9, bike.getEngineCapacityCc());
+                    pstmt.setBoolean(10, bike.isHelmetIncluded());
+                }
+
+                pstmt.setString(11, cleanId);
+
+                if (pstmt.executeUpdate() != 1) {
+                    throw new SQLException("Failed to update vehicle in database.");
+                }
+            }
+        }
+
+        loadVehiclesFromDatabase();
+    }
+
+    public boolean hasActiveBookings(String vehicleId) throws SQLException {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            return false;
+        }
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return countBookingsForVehicle(conn, vehicleId.trim(), true) > 0;
+        }
+    }
+
+    public void deleteVehicle(String vehicleId) throws Exception {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            throw new Exception("Validation Failed: Vehicle ID cannot be empty.");
+        }
+
+        String cleanId = vehicleId.trim().toUpperCase();
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            if (!vehicleIdExists(conn, cleanId)) {
+                throw new Exception("Delete Failed: Vehicle '" + cleanId + "' was not found.");
+            }
+
+            int activeCount = countBookingsForVehicle(conn, cleanId, true);
+            if (activeCount > 0) {
+                throw new Exception("Delete Blocked: Vehicle '" + cleanId
+                        + "' has " + activeCount + " active booking(s) and cannot be deleted.");
+            }
+
+            int totalCount = countBookingsForVehicle(conn, cleanId, false);
+            if (totalCount > 0) {
+                throw new Exception("Delete Blocked: Vehicle '" + cleanId
+                        + "' has " + totalCount + " historical booking record(s) in the database. "
+                        + "Set its status to MAINTENANCE instead to preserve booking history.");
+            }
+
+            String deleteSql = "DELETE FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+            try (PreparedStatement pstmt = conn.prepareStatement(deleteSql)) {
+                pstmt.setString(1, cleanId);
+                if (pstmt.executeUpdate() != 1) {
+                    throw new SQLException("Vehicle could not be deleted.");
+                }
+            }
+        }
+
+        removeFromRecentlyViewed(cleanId);
+        loadVehiclesFromDatabase();
+    }
+
+    public void updateVehicleAvailability(String vehicleId, String newStatus, String reason) throws Exception {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            throw new Exception("Validation Failed: Vehicle ID cannot be empty.");
+        }
+        if (newStatus == null || newStatus.trim().isEmpty()) {
+            throw new Exception("Validation Failed: Availability status cannot be empty.");
+        }
+
+        String cleanId = vehicleId.trim().toUpperCase();
+        String targetStatus = newStatus.trim().toUpperCase();
+        if (!"AVAILABLE".equals(targetStatus)
+                && !"RENTED".equals(targetStatus)
+                && !"MAINTENANCE".equals(targetStatus)) {
+            throw new Exception("Validation Failed: Status must be AVAILABLE, RENTED, or MAINTENANCE.");
+        }
+
+        String lockVehicleSql = "SELECT availability_status FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?) FOR UPDATE";
+        String updateSql = "UPDATE vehicles SET availability_status = ? WHERE UPPER(vehicle_id) = UPPER(?)";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                String currentStatus;
+                try (PreparedStatement lockStmt = conn.prepareStatement(lockVehicleSql)) {
+                    lockStmt.setString(1, cleanId);
+                    try (ResultSet rs = lockStmt.executeQuery()) {
+                        if (!rs.next()) {
+                            throw new Exception("Vehicle '" + cleanId + "' was not found.");
+                        }
+                        currentStatus = rs.getString("availability_status");
+                    }
+                }
+
+                int activeCount = countBookingsForVehicle(conn, cleanId, true);
+
+                if ("AVAILABLE".equals(targetStatus) && activeCount > 0) {
+                    throw new Exception("Cannot mark vehicle '" + cleanId + "' as AVAILABLE: it still has "
+                            + activeCount + " active booking(s). Cancel or complete the booking(s) first.");
+                }
+
+                if ("RENTED".equals(targetStatus) && activeCount == 0) {
+                    throw new Exception("Cannot mark vehicle '" + cleanId
+                            + "' as RENTED without an active booking. Availability must match booking records.");
+                }
+
+                if ("MAINTENANCE".equals(targetStatus)) {
+                    if (activeCount > 0) {
+                        throw new Exception("Cannot mark vehicle '" + cleanId
+                                + "' as MAINTENANCE while it has " + activeCount + " active booking(s).");
+                    }
+                    if (reason == null || reason.trim().length() < 3) {
+                        throw new Exception("A valid reason (at least 3 characters) is required to mark a vehicle as MAINTENANCE.");
+                    }
+                }
+
+                if (targetStatus.equalsIgnoreCase(currentStatus)) {
+                    throw new Exception("Vehicle '" + cleanId + "' is already marked as " + targetStatus + ".");
+                }
+
+                try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
+                    updateStmt.setString(1, targetStatus);
+                    updateStmt.setString(2, cleanId);
+                    if (updateStmt.executeUpdate() != 1) {
+                        throw new SQLException("Could not update availability status.");
+                    }
+                }
+
+                conn.commit();
+            } catch (Exception e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+
+        loadVehiclesFromDatabase();
+    }
+
+    private void validateVehicleData(Vehicle vehicle) throws Exception {
+        if (vehicle == null) {
+            throw new Exception("Validation Failed: Vehicle cannot be null.");
+        }
+        if (vehicle.getVehicleId() == null || vehicle.getVehicleId().trim().isEmpty()) {
+            throw new Exception("Validation Failed: Vehicle ID cannot be empty.");
+        }
+        if (vehicle.getBrand() == null || vehicle.getBrand().trim().isEmpty()) {
+            throw new Exception("Validation Failed: Brand cannot be empty.");
+        }
+        if (vehicle.getModel() == null || vehicle.getModel().trim().isEmpty()) {
+            throw new Exception("Validation Failed: Model cannot be empty.");
+        }
+        if (vehicle.getName() == null || vehicle.getName().trim().isEmpty()) {
+            throw new Exception("Validation Failed: Vehicle name cannot be empty.");
+        }
+        if (vehicle.getRegistrationNumber() == null || vehicle.getRegistrationNumber().trim().isEmpty()) {
+            throw new Exception("Validation Failed: Registration number cannot be empty.");
+        }
+        if (vehicle.getPricePerDay() <= 0) {
+            throw new Exception("Validation Failed: Price per day must be greater than 0.");
+        }
+        if (vehicle.getRating() < 0.0 || vehicle.getRating() > 5.0) {
+            throw new Exception("Validation Failed: Rating must be between 0.0 and 5.0.");
+        }
+
+        if (vehicle instanceof Car) {
+            Car car = (Car) vehicle;
+            if (car.getSeatingCapacity() <= 0) {
+                throw new Exception("Validation Failed: Seating capacity must be at least 1.");
+            }
+            if (car.getFuelType() == null || car.getFuelType().trim().isEmpty()) {
+                throw new Exception("Validation Failed: Fuel type cannot be empty for a Car.");
+            }
+        } else if (vehicle instanceof Bike) {
+            Bike bike = (Bike) vehicle;
+            if (bike.getEngineCapacityCc() <= 0) {
+                throw new Exception("Validation Failed: Engine capacity (cc) must be greater than 0 for a Bike.");
+            }
+        } else {
+            throw new Exception("Validation Failed: Vehicle must be a Car or Bike.");
+        }
+    }
+
+    private boolean vehicleIdExists(Connection conn, String vehicleId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+        try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, vehicleId);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    private boolean registrationExists(Connection conn, String regNumber, String excludeVehicleId) throws SQLException {
+        String sql = (excludeVehicleId == null)
+                ? "SELECT COUNT(*) FROM vehicles WHERE UPPER(registration_number) = UPPER(?)"
+                : "SELECT COUNT(*) FROM vehicles WHERE UPPER(registration_number) = UPPER(?) AND UPPER(vehicle_id) <> UPPER(?)";
+        try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, regNumber);
+            if (excludeVehicleId != null) {
+                pstmt.setString(2, excludeVehicleId);
+            }
+            try (ResultSet rs = pstmt.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    private int countBookingsForVehicle(Connection conn, String vehicleId, boolean activeOnly) throws SQLException {
+        String sql = activeOnly
+                ? "SELECT COUNT(*) FROM bookings WHERE UPPER(vehicle_id) = UPPER(?) AND booking_status IN ('CONFIRMED', 'PENDING')"
+                : "SELECT COUNT(*) FROM bookings WHERE UPPER(vehicle_id) = UPPER(?)";
+        try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, vehicleId);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    private void removeFromRecentlyViewed(String vehicleId) {
+        recentlyViewedVehicles.removeIf(v ->
+                v.getVehicleId() != null && v.getVehicleId().equalsIgnoreCase(vehicleId));
+    }
+
     public void loadVehiclesFromDatabase() throws SQLException {
         List<Vehicle> databaseVehicles = getAllVehiclesFromDatabase();
 
@@ -309,24 +674,24 @@ public class VehicleService {
 
     private Vehicle mapResultSetToVehicle(ResultSet rs) throws SQLException {
         String id = rs.getString("vehicle_id");
+        String name = rs.getString("name");
         String brand = rs.getString("brand");
         String model = rs.getString("model");
         String reg = rs.getString("registration_number");
 
         double price = rs.getDouble("price_per_day");
         double rating = rs.getDouble("rating");
-
-        boolean avail = "AVAILABLE".equalsIgnoreCase(
-                rs.getString("availability_status")
-        );
+        String availabilityStatus = rs.getString("availability_status");
+        boolean avail = "AVAILABLE".equalsIgnoreCase(availabilityStatus);
 
         String type = rs.getString("vehicle_type");
+        Vehicle vehicle;
 
         if ("Bike".equalsIgnoreCase(type)) {
             int cc = rs.getInt("engine_capacity_cc");
             boolean helmet = rs.getBoolean("helmet_included");
 
-            return new Bike(
+            vehicle = new Bike(
                     id, brand, model, reg, price, avail, cc, helmet, rating
             );
 
@@ -334,9 +699,13 @@ public class VehicleService {
             int seats = rs.getInt("seating_capacity");
             String fuel = rs.getString("fuel_type");
 
-            return new Car(
+            vehicle = new Car(
                     id, brand, model, reg, price, avail, seats, fuel, rating
             );
         }
+
+        vehicle.setName(name);
+        vehicle.setAvailabilityStatus(availabilityStatus);
+        return vehicle;
     }
 }

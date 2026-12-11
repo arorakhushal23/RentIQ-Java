@@ -13,6 +13,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 public class UserService {
@@ -238,13 +241,79 @@ public class UserService {
         return null;
     }
 
+    public List<Customer> getAllCustomers() throws SQLException {
+        List<Customer> customers = new ArrayList<>();
+        String sql = "SELECT user_id, name, email, phone, driving_license_number "
+                + "FROM users WHERE role = 'CUSTOMER' ORDER BY created_at DESC, user_id ASC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+                PreparedStatement pstmt = conn.prepareStatement(sql);
+                ResultSet rs = pstmt.executeQuery()) {
+
+            while (rs.next()) {
+                customers.add(mapResultSetToSafeCustomer(rs));
+            }
+        }
+
+        return customers;
+    }
+
+    public List<Customer> searchCustomer(String query) throws SQLException {
+        if (query == null || query.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Customer> matches = new ArrayList<>();
+        String pattern = "%" + query.trim().toLowerCase() + "%";
+        String sql = "SELECT user_id, name, email, phone, driving_license_number "
+                + "FROM users WHERE role = 'CUSTOMER' "
+                + "AND (LOWER(user_id) LIKE ? OR LOWER(name) LIKE ? OR LOWER(email) LIKE ?) "
+                + "ORDER BY user_id ASC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+                PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setString(1, pattern);
+            pstmt.setString(2, pattern);
+            pstmt.setString(3, pattern);
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    matches.add(mapResultSetToSafeCustomer(rs));
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    private Customer mapResultSetToSafeCustomer(ResultSet rs) throws SQLException {
+        return new Customer(
+                rs.getString("user_id"),
+                rs.getString("name"),
+                rs.getString("email"),
+                rs.getString("phone"),
+                rs.getString("driving_license_number")
+        );
+    }
+
     public void displayDatabaseStatistics() throws SQLException {
         String sql = "SELECT "
                 + "(SELECT COUNT(*) FROM users) AS total_users, "
                 + "(SELECT COUNT(*) FROM users WHERE role = 'CUSTOMER') AS customer_count, "
                 + "(SELECT COUNT(*) FROM users WHERE role = 'ADMIN') AS admin_count, "
                 + "(SELECT COUNT(*) FROM vehicles) AS total_vehicles, "
-                + "(SELECT COUNT(*) FROM bookings) AS total_bookings";
+                + "(SELECT COUNT(*) FROM vehicles WHERE vehicle_type = 'Car') AS car_count, "
+                + "(SELECT COUNT(*) FROM vehicles WHERE vehicle_type = 'Bike') AS bike_count, "
+                + "(SELECT COUNT(*) FROM vehicles WHERE availability_status = 'AVAILABLE') AS available_vehicles, "
+                + "(SELECT COUNT(*) FROM vehicles WHERE availability_status = 'RENTED') AS rented_vehicles, "
+                + "(SELECT COUNT(*) FROM vehicles WHERE availability_status = 'MAINTENANCE') AS maintenance_vehicles, "
+                + "(SELECT COUNT(*) FROM bookings) AS total_bookings, "
+                + "(SELECT COUNT(*) FROM bookings WHERE booking_status = 'CONFIRMED') AS confirmed_bookings, "
+                + "(SELECT COUNT(*) FROM bookings WHERE booking_status = 'PENDING') AS pending_bookings, "
+                + "(SELECT COUNT(*) FROM bookings WHERE booking_status = 'COMPLETED') AS completed_bookings, "
+                + "(SELECT COUNT(*) FROM bookings WHERE booking_status = 'CANCELLED') AS cancelled_bookings, "
+                + "(SELECT COALESCE(SUM(total_amount), 0.00) FROM bookings WHERE booking_status IN ('CONFIRMED', 'COMPLETED')) AS total_revenue";
 
         try (Connection conn = DatabaseConnection.getConnection();
                 Statement stmt = conn.createStatement();
@@ -252,11 +321,23 @@ public class UserService {
 
             if (rs.next()) {
                 System.out.println("========== MySQL Database Statistics ==========");
-                System.out.println("Total Users    : " + rs.getInt("total_users"));
-                System.out.println("  - Customers  : " + rs.getInt("customer_count"));
-                System.out.println("  - Admins     : " + rs.getInt("admin_count"));
-                System.out.println("Total Vehicles : " + rs.getInt("total_vehicles"));
-                System.out.println("Total Bookings : " + rs.getInt("total_bookings"));
+                System.out.println("Users:");
+                System.out.println("  Total Users          : " + rs.getInt("total_users"));
+                System.out.println("  - Customers          : " + rs.getInt("customer_count"));
+                System.out.println("  - Admins             : " + rs.getInt("admin_count"));
+                System.out.println("Vehicles:");
+                System.out.println("  Total Vehicles       : " + rs.getInt("total_vehicles")
+                        + " (Cars: " + rs.getInt("car_count") + ", Bikes: " + rs.getInt("bike_count") + ")");
+                System.out.println("  - Available          : " + rs.getInt("available_vehicles"));
+                System.out.println("  - Rented             : " + rs.getInt("rented_vehicles"));
+                System.out.println("  - Maintenance        : " + rs.getInt("maintenance_vehicles"));
+                System.out.println("Bookings:");
+                System.out.println("  Total Bookings       : " + rs.getInt("total_bookings"));
+                System.out.println("  - Confirmed          : " + rs.getInt("confirmed_bookings"));
+                System.out.println("  - Pending            : " + rs.getInt("pending_bookings"));
+                System.out.println("  - Completed          : " + rs.getInt("completed_bookings"));
+                System.out.println("  - Cancelled          : " + rs.getInt("cancelled_bookings"));
+                System.out.printf("  Revenue (Conf+Comp)  : $%.2f\n", rs.getDouble("total_revenue"));
                 System.out.println("===============================================");
             }
         }

@@ -1,13 +1,16 @@
 package com.rentiq.ui;
 
 import com.rentiq.model.Admin;
+import com.rentiq.model.Bike;
 import com.rentiq.model.Booking;
+import com.rentiq.model.Car;
 import com.rentiq.model.Customer;
 import com.rentiq.model.User;
 import com.rentiq.model.Vehicle;
 import com.rentiq.service.BookingService;
 import com.rentiq.service.UserService;
 import com.rentiq.service.VehicleService;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
@@ -34,56 +37,64 @@ public class ConsoleApp {
         System.out.println("=======================================================\n");
 
         boolean running = true;
-        while (running) {
-            displayMainMenu();
-            int choice = readInt("Enter your choice (1-12): ", 1, 12);
+        try {
+            while (running) {
+                displayMainMenu();
+                int choice = readInt("Enter your choice (1-12): ", 1, 12);
 
-            switch (choice) {
-                case 1:
-                    handleRegisterAdmin();
-                    break;
-                case 2:
-                    try {
-                        userService.displayDatabaseStatistics();
-                    } catch (Exception e) {
-                        System.out.println("[Database Error] Unable to fetch statistics: " + e.getMessage());
-                    }
-                    break;
-                case 3:
-                    handleRegisterCustomer();
-                    break;
-                case 4:
-                    handleAccountOrLogin();
-                    break;
-                case 5:
-                    handleViewVehicles();
-                    break;
-                case 6:
-                    handleSearchVehicles();
-                    break;
-                case 7:
-                    handleCompareVehicles();
-                    break;
-                case 8:
-                    handleBookVehicle();
-                    break;
-                case 9:
-                    handleViewMyBookings();
-                    break;
-                case 10:
-                    handleCancelBooking();
-                    break;
-                case 11:
-                    handleRecentlyViewedVehicles();
-                    break;
-                case 12:
-                    System.out.println("\n[Console] Thank you for using RentIQ Vehicle Rental System. Goodbye!");
-                    running = false;
-                    break;
-                default:
-                    System.out.println("[Error] Invalid option.");
-                    break;
+                switch (choice) {
+                    case 1:
+                        if (currentUser instanceof Customer) {
+                            System.out.println("\n[Access Denied] Customers cannot register administrator accounts.\n");
+                        } else {
+                            handleRegisterAdmin();
+                        }
+                        break;
+                    case 2:
+                        if (currentUser instanceof Customer) {
+                            System.out.println("\n[Access Denied] Administrator privileges are required to view database statistics.\n");
+                        } else {
+                            handleViewDatabaseStatistics();
+                        }
+                        break;
+                    case 3:
+                        handleRegisterCustomer();
+                        break;
+                    case 4:
+                        handleAccountOrLogin();
+                        break;
+                    case 5:
+                        handleViewVehicles();
+                        break;
+                    case 6:
+                        handleSearchVehicles();
+                        break;
+                    case 7:
+                        handleCompareVehicles();
+                        break;
+                    case 8:
+                        handleBookVehicle();
+                        break;
+                    case 9:
+                        handleViewMyBookings();
+                        break;
+                    case 10:
+                        handleCancelBooking();
+                        break;
+                    case 11:
+                        handleRecentlyViewedVehicles();
+                        break;
+                    case 12:
+                        System.out.println("\n[Console] Thank you for using RentIQ Vehicle Rental System. Goodbye!");
+                        running = false;
+                        break;
+                    default:
+                        System.out.println("[Error] Invalid option.");
+                        break;
+                }
             }
+        } catch (IllegalStateException e) {
+            System.out.println("\n[Console] Input stream closed. Exiting RentIQ.");
         }
     }
 
@@ -262,6 +273,10 @@ public class ConsoleApp {
             currentUser = user;
             System.out.println("\n[Success] Login successful! Welcome back, "
                     + user.getName() + ".\n");
+            if (user instanceof Admin) {
+                ((Admin) user).displayAdminPrivileges();
+                handleAdminDashboard();
+            }
         } else {
             System.out.println("\n[Login Failed] Invalid email or password. Please verify credentials.\n");
         }
@@ -548,7 +563,802 @@ public class ConsoleApp {
         }
     }
 
+    // ==================== ADMIN DASHBOARD & MANAGEMENT ====================
+
+    private boolean ensureAdminSession() {
+        if (currentUser instanceof Admin) {
+            return true;
+        }
+        System.out.println("\n[Access Denied] Administrator login is required to perform this action.\n");
+        return false;
+    }
+
+    private void handleAdminDashboard() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        boolean inDashboard = true;
+        while (inDashboard && currentUser instanceof Admin) {
+            Admin admin = (Admin) currentUser;
+            System.out.println("\n====================================================");
+            System.out.println("               RENTIQ ADMIN DASHBOARD               ");
+            System.out.println("====================================================");
+            System.out.printf("  Logged in: %s (%s | %s)\n",
+                    admin.getName(), admin.getAdminRole(), admin.getDepartment());
+            System.out.println("----------------------------------------------------");
+            System.out.println(" 1. Manage Vehicles");
+            System.out.println(" 2. View All Customers");
+            System.out.println(" 3. View All Bookings");
+            System.out.println(" 4. Manage Bookings");
+            System.out.println(" 5. View Database Statistics");
+            System.out.println(" 6. Logout");
+            System.out.println("----------------------------------------------------");
+
+            int choice = readInt("Enter your choice (1-6): ", 1, 6);
+            switch (choice) {
+                case 1:
+                    handleManageVehiclesMenu();
+                    break;
+                case 2:
+                    handleAdminCustomersMenu();
+                    break;
+                case 3:
+                    handleAdminViewAllBookings();
+                    break;
+                case 4:
+                    handleAdminManageBookingsMenu();
+                    break;
+                case 5:
+                    handleViewDatabaseStatistics();
+                    break;
+                case 6:
+                    System.out.println("\n[Session] Admin " + admin.getName() + " logged out.\n");
+                    currentUser = null;
+                    inDashboard = false;
+                    break;
+                default:
+                    System.out.println("[Error] Invalid option.");
+                    break;
+            }
+        }
+    }
+
+    private void handleViewDatabaseStatistics() {
+        try {
+            userService.displayDatabaseStatistics();
+        } catch (Exception e) {
+            System.out.println("[Database Error] Unable to fetch statistics: " + e.getMessage());
+        }
+    }
+
+    private void handleManageVehiclesMenu() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n----------------------------------------------------");
+            System.out.println("              ADMIN: MANAGE VEHICLES                ");
+            System.out.println("----------------------------------------------------");
+            System.out.println(" 1. Add Vehicle");
+            System.out.println(" 2. View All Vehicles");
+            System.out.println(" 3. Update Vehicle");
+            System.out.println(" 4. Delete Vehicle");
+            System.out.println(" 5. Manage Vehicle Availability");
+            System.out.println(" 6. Return to Admin Dashboard");
+            System.out.println("----------------------------------------------------");
+
+            int choice = readInt("Enter choice (1-6): ", 1, 6);
+            switch (choice) {
+                case 1:
+                    handleAddVehicle();
+                    break;
+                case 2:
+                    handleAdminViewVehicles();
+                    break;
+                case 3:
+                    handleUpdateVehicle();
+                    break;
+                case 4:
+                    handleDeleteVehicle();
+                    break;
+                case 5:
+                    handleVehicleAvailabilityMenu();
+                    break;
+                case 6:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("[Error] Invalid option.");
+                    break;
+            }
+        }
+    }
+
+    private void handleAddVehicle() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("                  ADD NEW VEHICLE                   ");
+        System.out.println("----------------------------------------------------");
+
+        String vehicleId = readNonEmptyLine("Enter Vehicle ID (e.g. V108, B206): ").toUpperCase();
+        try {
+            if (vehicleService.getVehicleById(vehicleId) != null) {
+                System.out.println("[Validation Error] Vehicle ID '" + vehicleId + "' already exists.\n");
+                return;
+            }
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to verify Vehicle ID: " + e.getMessage());
+            return;
+        }
+
+        System.out.println("Select Vehicle Type:");
+        System.out.println(" 1. Car");
+        System.out.println(" 2. Bike");
+        int typeChoice = readInt("Enter type (1-2): ", 1, 2);
+
+        String brand = readNonEmptyLine("Enter Brand (e.g. Honda, Yamaha): ");
+        String model = readNonEmptyLine("Enter Model (e.g. Accord, MT-07): ");
+
+        System.out.print("Enter Vehicle Name (press Enter for '" + brand + " " + model + "'): ");
+        String customName = readLine();
+        String name = customName.isEmpty() ? (brand + " " + model) : customName;
+
+        String registrationNumber = readNonEmptyLine("Enter Registration Number (e.g. HN-08-AC): ").toUpperCase();
+        double pricePerDay = readDouble("Enter Price Per Day ($): ", 0.01, 100000.0);
+
+        System.out.print("Enter Initial Rating (0.0 - 5.0, press Enter for 5.0): ");
+        String ratingInput = readLine();
+        double rating = 5.0;
+        if (!ratingInput.isEmpty()) {
+            try {
+                rating = Double.parseDouble(ratingInput);
+                if (rating < 0.0 || rating > 5.0) {
+                    System.out.println("[Validation Error] Rating must be between 0.0 and 5.0.\n");
+                    return;
+                }
+            } catch (NumberFormatException e) {
+                System.out.println("[Validation Error] Invalid rating value.\n");
+                return;
+            }
+        }
+
+        Vehicle newVehicle;
+        if (typeChoice == 1) {
+            String fuelType = readNonEmptyLine("Enter Fuel Type (e.g. Gasoline, Electric, Hybrid, Diesel): ");
+            int seatingCapacity = readInt("Enter Seating Capacity (1-50): ", 1, 50);
+            newVehicle = new Car(vehicleId, brand, model, registrationNumber,
+                    pricePerDay, true, seatingCapacity, fuelType, rating);
+        } else {
+            int engineCc = readInt("Enter Engine Capacity (cc, 50-3000): ", 50, 3000);
+            boolean helmetIncluded = readYesNo("Is Helmet Included? (y/N): ", false);
+            newVehicle = new Bike(vehicleId, brand, model, registrationNumber,
+                    pricePerDay, true, engineCc, helmetIncluded, rating);
+        }
+        newVehicle.setName(name);
+
+        System.out.println("Select Initial Availability Status:");
+        System.out.println(" 1. AVAILABLE");
+        System.out.println(" 2. MAINTENANCE");
+        int statusChoice = readInt("Enter status (1-2): ", 1, 2);
+        newVehicle.setAvailabilityStatus(statusChoice == 1 ? "AVAILABLE" : "MAINTENANCE");
+
+        try {
+            vehicleService.addVehicle(newVehicle);
+            System.out.println("\n[Success] Vehicle added to MySQL successfully!");
+            newVehicle.displayVehicleDetails();
+        } catch (Exception e) {
+            System.out.println("\n[Add Vehicle Error] " + e.getMessage() + "\n");
+        }
+    }
+
+    private void handleAdminViewVehicles() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+        try {
+            List<Vehicle> vehicles = vehicleService.getAllVehiclesFromDatabase();
+            printAdminVehicleTable("All Fleet Vehicles (Live from MySQL)", vehicles);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to load vehicles: " + e.getMessage());
+        }
+    }
+
+    private void handleUpdateVehicle() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("                   UPDATE VEHICLE                   ");
+        System.out.println("----------------------------------------------------");
+
+        String vehicleId = readNonEmptyLine("Enter Vehicle ID to update: ");
+        Vehicle vehicle;
+        try {
+            vehicle = vehicleService.getVehicleById(vehicleId);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to search vehicle: " + e.getMessage());
+            return;
+        }
+
+        if (vehicle == null) {
+            System.out.println("[Not Found] No vehicle found with ID '" + vehicleId + "'.\n");
+            return;
+        }
+
+        System.out.println("\nCurrent Details:");
+        vehicle.displayVehicleDetails();
+        System.out.println("Press Enter to keep the current value for any field.");
+
+        System.out.print("Vehicle Name [" + vehicle.getName() + "]: ");
+        String name = readLine();
+        if (!name.isEmpty()) {
+            vehicle.setName(name);
+        }
+
+        System.out.print("Brand [" + vehicle.getBrand() + "]: ");
+        String brand = readLine();
+        if (!brand.isEmpty()) {
+            vehicle.setBrand(brand);
+        }
+
+        System.out.print("Model [" + vehicle.getModel() + "]: ");
+        String model = readLine();
+        if (!model.isEmpty()) {
+            vehicle.setModel(model);
+        }
+
+        System.out.print("Registration Number [" + vehicle.getRegistrationNumber() + "]: ");
+        String reg = readLine();
+        if (!reg.isEmpty()) {
+            vehicle.setRegistrationNumber(reg.toUpperCase());
+        }
+
+        System.out.print("Price Per Day [$" + String.format("%.2f", vehicle.getPricePerDay()) + "]: ");
+        String priceInput = readLine();
+        if (!priceInput.isEmpty()) {
+            try {
+                double newPrice = Double.parseDouble(priceInput);
+                if (newPrice <= 0) {
+                    System.out.println("[Validation Error] Price per day must be greater than 0.\n");
+                    return;
+                }
+                vehicle.setPricePerDay(newPrice);
+            } catch (NumberFormatException e) {
+                System.out.println("[Validation Error] Invalid price entered.\n");
+                return;
+            }
+        }
+
+        System.out.print("Rating [" + String.format("%.1f", vehicle.getRating()) + "]: ");
+        String ratingInput = readLine();
+        if (!ratingInput.isEmpty()) {
+            try {
+                double newRating = Double.parseDouble(ratingInput);
+                if (newRating < 0.0 || newRating > 5.0) {
+                    System.out.println("[Validation Error] Rating must be between 0.0 and 5.0.\n");
+                    return;
+                }
+                vehicle.setRating(newRating);
+            } catch (NumberFormatException e) {
+                System.out.println("[Validation Error] Invalid rating entered.\n");
+                return;
+            }
+        }
+
+        if (vehicle instanceof Car) {
+            Car car = (Car) vehicle;
+            System.out.print("Fuel Type [" + car.getFuelType() + "]: ");
+            String fuel = readLine();
+            if (!fuel.isEmpty()) {
+                car.setFuelType(fuel);
+            }
+
+            System.out.print("Seating Capacity [" + car.getSeatingCapacity() + "]: ");
+            String seatsInput = readLine();
+            if (!seatsInput.isEmpty()) {
+                try {
+                    int seats = Integer.parseInt(seatsInput);
+                    if (seats <= 0 || seats > 50) {
+                        System.out.println("[Validation Error] Seating capacity must be between 1 and 50.\n");
+                        return;
+                    }
+                    car.setSeatingCapacity(seats);
+                } catch (NumberFormatException e) {
+                    System.out.println("[Validation Error] Invalid seating capacity entered.\n");
+                    return;
+                }
+            }
+        } else if (vehicle instanceof Bike) {
+            Bike bike = (Bike) vehicle;
+            System.out.print("Engine Capacity cc [" + bike.getEngineCapacityCc() + "]: ");
+            String ccInput = readLine();
+            if (!ccInput.isEmpty()) {
+                try {
+                    int cc = Integer.parseInt(ccInput);
+                    if (cc <= 0) {
+                        System.out.println("[Validation Error] Engine capacity must be greater than 0.\n");
+                        return;
+                    }
+                    bike.setEngineCapacityCc(cc);
+                } catch (NumberFormatException e) {
+                    System.out.println("[Validation Error] Invalid engine capacity entered.\n");
+                    return;
+                }
+            }
+
+            System.out.print("Helmet Included (" + (bike.isHelmetIncluded() ? "Y/n" : "y/N") + ", Enter to keep): ");
+            String helmetInput = readLine();
+            if (!helmetInput.isEmpty()) {
+                bike.setHelmetIncluded("y".equalsIgnoreCase(helmetInput) || "yes".equalsIgnoreCase(helmetInput));
+            }
+        }
+
+        if (!readYesNo("Save these changes to MySQL? (y/N): ", false)) {
+            System.out.println("[Cancelled] Vehicle update discarded.\n");
+            return;
+        }
+
+        try {
+            vehicleService.updateVehicle(vehicle);
+            System.out.println("\n[Success] Vehicle updated in MySQL and fleet refreshed!\n");
+        } catch (Exception e) {
+            System.out.println("\n[Update Error] " + e.getMessage() + "\n");
+        }
+    }
+
+    private void handleDeleteVehicle() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("                   DELETE VEHICLE                   ");
+        System.out.println("----------------------------------------------------");
+
+        String vehicleId = readNonEmptyLine("Enter Vehicle ID to delete: ");
+        Vehicle vehicle;
+        try {
+            vehicle = vehicleService.getVehicleById(vehicleId);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to lookup vehicle: " + e.getMessage());
+            return;
+        }
+
+        if (vehicle == null) {
+            System.out.println("[Not Found] No vehicle found with ID '" + vehicleId + "'.\n");
+            return;
+        }
+
+        vehicle.displayVehicleDetails();
+
+        try {
+            if (vehicleService.hasActiveBookings(vehicle.getVehicleId())) {
+                System.out.println("[Delete Blocked] Vehicle '" + vehicle.getVehicleId()
+                        + "' has active booking(s) and cannot be deleted.\n");
+                return;
+            }
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to verify bookings: " + e.getMessage());
+            return;
+        }
+
+        if (!readYesNo("Are you sure you want to permanently delete vehicle "
+                + vehicle.getVehicleId() + "? (y/N): ", false)) {
+            System.out.println("[Cancelled] Deletion aborted.\n");
+            return;
+        }
+
+        try {
+            vehicleService.deleteVehicle(vehicle.getVehicleId());
+            System.out.println("\n[Success] Vehicle '" + vehicle.getVehicleId()
+                    + "' deleted from MySQL.\n");
+        } catch (Exception e) {
+            System.out.println("\n[Delete Error] " + e.getMessage() + "\n");
+        }
+    }
+
+    private void handleVehicleAvailabilityMenu() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n----------------------------------------------------");
+            System.out.println("         ADMIN: VEHICLE AVAILABILITY MANAGEMENT     ");
+            System.out.println("----------------------------------------------------");
+            System.out.println(" 1. View Available Vehicles");
+            System.out.println(" 2. View Rented / Unavailable Vehicles");
+            System.out.println(" 3. Change Vehicle Availability");
+            System.out.println(" 4. Return to Manage Vehicles");
+            System.out.println("----------------------------------------------------");
+
+            int choice = readInt("Enter choice (1-4): ", 1, 4);
+            switch (choice) {
+                case 1:
+                    try {
+                        List<Vehicle> available = vehicleService.getVehiclesByAvailabilityFromDatabase(true);
+                        printAdminVehicleTable("Available Vehicles", available);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] " + e.getMessage());
+                    }
+                    break;
+                case 2:
+                    try {
+                        List<Vehicle> unavailable = vehicleService.getVehiclesByAvailabilityFromDatabase(false);
+                        printAdminVehicleTable("Rented / Unavailable Vehicles", unavailable);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] " + e.getMessage());
+                    }
+                    break;
+                case 3:
+                    handleChangeVehicleAvailability();
+                    break;
+                case 4:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("[Error] Invalid option.");
+                    break;
+            }
+        }
+    }
+
+    private void handleChangeVehicleAvailability() {
+        String vehicleId = readNonEmptyLine("Enter Vehicle ID: ");
+        Vehicle vehicle;
+        boolean hasActive;
+        try {
+            vehicle = vehicleService.getVehicleById(vehicleId);
+            if (vehicle == null) {
+                System.out.println("[Not Found] No vehicle found with ID '" + vehicleId + "'.\n");
+                return;
+            }
+            hasActive = vehicleService.hasActiveBookings(vehicle.getVehicleId());
+        } catch (SQLException e) {
+            System.out.println("[Database Error] " + e.getMessage());
+            return;
+        }
+
+        System.out.println("\nVehicle        : " + vehicle.getName() + " [" + vehicle.getVehicleId() + "]");
+        System.out.println("Current Status : " + vehicle.getAvailabilityStatus());
+        System.out.println("Active Bookings: " + (hasActive ? "Yes" : "No"));
+
+        System.out.println("\nSelect New Status:");
+        System.out.println(" 1. AVAILABLE");
+        System.out.println(" 2. RENTED");
+        System.out.println(" 3. MAINTENANCE");
+        System.out.println(" 4. Cancel");
+
+        int opt = readInt("Enter choice (1-4): ", 1, 4);
+        if (opt == 4) {
+            return;
+        }
+
+        String targetStatus;
+        String reason = "";
+        if (opt == 1) {
+            targetStatus = "AVAILABLE";
+        } else if (opt == 2) {
+            targetStatus = "RENTED";
+        } else {
+            targetStatus = "MAINTENANCE";
+            reason = readNonEmptyLine("Enter valid reason for maintenance/unavailability (min 3 chars): ");
+        }
+
+        try {
+            vehicleService.updateVehicleAvailability(vehicle.getVehicleId(), targetStatus, reason);
+            System.out.println("\n[Success] Vehicle '" + vehicle.getVehicleId()
+                    + "' availability updated to " + targetStatus + ".\n");
+        } catch (Exception e) {
+            System.out.println("\n[Availability Update Error] " + e.getMessage() + "\n");
+        }
+    }
+
+    private void printAdminVehicleTable(String title, List<Vehicle> list) {
+        System.out.println("\n==================================== " + title + " (" + list.size() + ") ====================================");
+        if (list.isEmpty()) {
+            System.out.println("No vehicles found.");
+            System.out.println("=====================================================================================================\n");
+            return;
+        }
+
+        System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-10s | %-12s\n",
+                "ID", "Name", "Type", "Brand", "Model", "Price/Day", "Availability");
+        System.out.println("-----------------------------------------------------------------------------------------------------");
+
+        for (Vehicle v : list) {
+            System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | $%-9.2f | %-12s\n",
+                    v.getVehicleId(),
+                    truncate(v.getName(), 22),
+                    v.getCategory(),
+                    truncate(v.getBrand(), 13),
+                    truncate(v.getModel(), 15),
+                    v.getPricePerDay(),
+                    v.getAvailabilityStatus());
+        }
+        System.out.println("=====================================================================================================\n");
+    }
+
+    private void handleAdminCustomersMenu() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n----------------------------------------------------");
+            System.out.println("             ADMIN: CUSTOMER MANAGEMENT             ");
+            System.out.println("----------------------------------------------------");
+            System.out.println(" 1. View All Registered Customers");
+            System.out.println(" 2. Search Customer (by ID, Name, or Email)");
+            System.out.println(" 3. Return to Admin Dashboard");
+            System.out.println("----------------------------------------------------");
+
+            int choice = readInt("Enter choice (1-3): ", 1, 3);
+            switch (choice) {
+                case 1:
+                    try {
+                        List<Customer> customers = userService.getAllCustomers();
+                        printCustomersTable("Registered Customers", customers);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] Unable to fetch customers: " + e.getMessage());
+                    }
+                    break;
+                case 2:
+                    String query = readNonEmptyLine("Enter Customer ID, Name, or Email to search: ");
+                    try {
+                        List<Customer> matches = userService.searchCustomer(query);
+                        printCustomersTable("Customer Search Results for '" + query + "'", matches);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] Unable to search customers: " + e.getMessage());
+                    }
+                    break;
+                case 3:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("[Error] Invalid option.");
+                    break;
+            }
+        }
+    }
+
+    private void printCustomersTable(String title, List<Customer> customers) {
+        System.out.println("\n================================== " + title + " (" + customers.size() + ") ==================================");
+        if (customers.isEmpty()) {
+            System.out.println("No matching customers found.");
+            System.out.println("==================================================================================================\n");
+            return;
+        }
+
+        System.out.printf("%-13s | %-20s | %-26s | %-15s | %-15s\n",
+                "Customer ID", "Name", "Email", "Phone", "Driving License");
+        System.out.println("--------------------------------------------------------------------------------------------------");
+
+        for (Customer c : customers) {
+            System.out.printf("%-13s | %-20s | %-26s | %-15s | %-15s\n",
+                    truncate(c.getUserId(), 13),
+                    truncate(c.getName(), 20),
+                    truncate(c.getEmail(), 26),
+                    truncate(c.getPhoneNumber(), 15),
+                    truncate(c.getDrivingLicenseNumber(), 15));
+        }
+        System.out.println("==================================================================================================\n");
+    }
+
+    private void handleAdminViewAllBookings() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        try {
+            List<Booking> bookings = bookingService.getAllBookings();
+            printAdminBookingsTable("All System Bookings", bookings);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to load bookings: " + e.getMessage());
+        }
+    }
+
+    private void handleAdminManageBookingsMenu() {
+        if (!ensureAdminSession()) {
+            return;
+        }
+
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n----------------------------------------------------");
+            System.out.println("              ADMIN: MANAGE BOOKINGS                ");
+            System.out.println("----------------------------------------------------");
+            System.out.println(" 1. Search Booking by Booking ID");
+            System.out.println(" 2. View Bookings by Customer");
+            System.out.println(" 3. View Bookings by Vehicle");
+            System.out.println(" 4. Cancel a Booking");
+            System.out.println(" 5. Return to Admin Dashboard");
+            System.out.println("----------------------------------------------------");
+
+            int choice = readInt("Enter choice (1-5): ", 1, 5);
+            switch (choice) {
+                case 1:
+                    String bookingId = readNonEmptyLine("Enter Booking ID (e.g. BK-1001): ");
+                    try {
+                        Booking booking = bookingService.getBookingById(bookingId);
+                        if (booking == null) {
+                            System.out.println("[Not Found] No booking found with ID '" + bookingId + "'.\n");
+                        } else {
+                            booking.displayBookingDetails();
+                        }
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] Unable to fetch booking: " + e.getMessage());
+                    }
+                    break;
+                case 2:
+                    String customerQuery = readNonEmptyLine("Enter Customer ID, Name, or Email: ");
+                    try {
+                        List<Booking> byCustomer = bookingService.getBookingsByCustomer(customerQuery);
+                        printAdminBookingsTable("Bookings for Customer '" + customerQuery + "'", byCustomer);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] Unable to fetch bookings: " + e.getMessage());
+                    }
+                    break;
+                case 3:
+                    String vehicleId = readNonEmptyLine("Enter Vehicle ID (e.g. V101): ");
+                    try {
+                        List<Booking> byVehicle = bookingService.getBookingsByVehicle(vehicleId);
+                        printAdminBookingsTable("Bookings for Vehicle '" + vehicleId + "'", byVehicle);
+                    } catch (SQLException e) {
+                        System.out.println("[Database Error] Unable to fetch bookings: " + e.getMessage());
+                    }
+                    break;
+                case 4:
+                    handleAdminCancelBooking();
+                    break;
+                case 5:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("[Error] Invalid option.");
+                    break;
+            }
+        }
+    }
+
+    private void handleAdminCancelBooking() {
+        String bookingId = readNonEmptyLine("Enter Booking ID to cancel: ");
+        Booking booking;
+        try {
+            booking = bookingService.getBookingById(bookingId);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to lookup booking: " + e.getMessage());
+            return;
+        }
+
+        if (booking == null) {
+            System.out.println("[Not Found] No booking found with ID '" + bookingId + "'.\n");
+            return;
+        }
+
+        booking.displayBookingDetails();
+
+        String status = booking.getBookingStatus();
+        if (!"CONFIRMED".equalsIgnoreCase(status) && !"PENDING".equalsIgnoreCase(status)) {
+            System.out.println("[Cancellation Blocked] Booking with status '" + status
+                    + "' is not eligible for cancellation.\n");
+            return;
+        }
+
+        if (!readYesNo("Confirm cancellation of booking " + booking.getBookingId() + "? (y/N): ", false)) {
+            System.out.println("[Cancelled] Booking cancellation aborted.\n");
+            return;
+        }
+
+        try {
+            if (bookingService.cancelBooking(booking.getBookingId())) {
+                vehicleService.loadVehiclesFromDatabase();
+                System.out.println("[Success] Booking cancelled and vehicle availability updated.\n");
+            }
+        } catch (Exception e) {
+            System.out.println("[Cancellation Error] " + e.getMessage() + "\n");
+        }
+    }
+
+    private void printAdminBookingsTable(String title, List<Booking> bookings) {
+        System.out.println("\n============================================ " + title + " (" + bookings.size() + ") ============================================");
+        if (bookings.isEmpty()) {
+            System.out.println("No booking records found.");
+            System.out.println("========================================================================================================================\n");
+            return;
+        }
+
+        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-10s | %-10s\n",
+                "Booking ID", "Customer", "Vehicle", "Booked On", "Rental Dates", "Amount", "Status");
+        System.out.println("-------------------------------------------------------------------------------------------------------------------------");
+
+        for (Booking b : bookings) {
+            String custText = b.getCustomer() != null
+                    ? b.getCustomer().getUserId() + " " + b.getCustomer().getName()
+                    : "N/A";
+            String vehText = b.getVehicle() != null
+                    ? b.getVehicle().getVehicleId() + " " + b.getVehicle().getName()
+                    : "N/A";
+            String bookedOn = b.getBookingDate() != null
+                    ? b.getBookingDate().toLocalDateTime().toLocalDate().toString()
+                    : "N/A";
+            String rentalDates = (b.getStartDate() != null && b.getEndDate() != null)
+                    ? b.getStartDate() + " -> " + b.getEndDate()
+                    : b.getRentalDays() + " day(s)";
+
+            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | $%-9.2f | %-10s\n",
+                    truncate(b.getBookingId(), 11),
+                    truncate(custText, 20),
+                    truncate(vehText, 22),
+                    bookedOn,
+                    truncate(rentalDates, 24),
+                    b.getTotalAmount(),
+                    b.getBookingStatus());
+        }
+        System.out.println("=========================================================================================================================\n");
+    }
+
+    private String truncate(String text, int maxLength) {
+        if (text == null) {
+            return "";
+        }
+        if (text.length() <= maxLength) {
+            return text;
+        }
+        return text.substring(0, maxLength - 2) + "..";
+    }
+
+    private String readNonEmptyLine(String prompt) {
+        while (true) {
+            System.out.print(prompt);
+            String value = readLine();
+            if (!value.isEmpty()) {
+                return value;
+            }
+            System.out.println("[Validation Error] This field cannot be empty.");
+        }
+    }
+
+    private boolean readYesNo(String prompt, boolean defaultYes) {
+        System.out.print(prompt);
+        String ans = readLine();
+        if (ans.isEmpty()) {
+            return defaultYes;
+        }
+        return "y".equalsIgnoreCase(ans) || "yes".equalsIgnoreCase(ans);
+    }
+
+    private double readDouble(String prompt, double min, double max) {
+        while (true) {
+            if (!prompt.isEmpty()) {
+                System.out.print(prompt);
+            }
+            String line = readLine();
+            try {
+                double val = Double.parseDouble(line);
+                if (val >= min && val <= max) {
+                    return val;
+                }
+                System.out.printf("[Validation Error] Please enter a number between %.2f and %.2f.\n", min, max);
+            } catch (NumberFormatException e) {
+                System.out.println("[Validation Error] Invalid input. Please enter a valid decimal number.");
+            }
+        }
+    }
+
     private String readLine() {
+        if (!scanner.hasNextLine()) {
+            throw new IllegalStateException("End of input stream.");
+        }
         String input = scanner.nextLine();
 
         if (input != null) {

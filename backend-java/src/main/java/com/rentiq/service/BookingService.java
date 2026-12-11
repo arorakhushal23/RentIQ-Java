@@ -8,9 +8,12 @@ import com.rentiq.model.Customer;
 import com.rentiq.model.Vehicle;
 
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -97,6 +100,9 @@ public class BookingService {
         }
 
         vehicle.bookVehicle();
+        booking.setStartDate(LocalDate.now());
+        booking.setEndDate(LocalDate.now().plusDays(rentalDays));
+        booking.setBookingDate(new Timestamp(System.currentTimeMillis()));
 
         System.out.println("[BookingService] Booking successfully created! Booking ID: "
                 + booking.getBookingId());
@@ -111,11 +117,16 @@ public class BookingService {
 
         String cleanId = bookingId.trim();
 
-        String findSql = "SELECT vehicle_id, booking_status FROM bookings "
-                + "WHERE booking_id = ? FOR UPDATE";
+        String findSql = "SELECT booking_id, vehicle_id, booking_status FROM bookings "
+                + "WHERE UPPER(booking_id) = UPPER(?) FOR UPDATE";
 
         String cancelSql = "UPDATE bookings SET booking_status = 'CANCELLED' "
-                + "WHERE booking_id = ? AND booking_status <> 'CANCELLED'";
+                + "WHERE booking_id = ? AND booking_status IN ('CONFIRMED', 'PENDING')";
+
+        String otherActiveSql = "SELECT COUNT(*) FROM bookings "
+                + "WHERE vehicle_id = ? AND booking_id <> ? AND booking_status IN ('CONFIRMED', 'PENDING')";
+
+        String vehicleStatusSql = "SELECT availability_status FROM vehicles WHERE vehicle_id = ? FOR UPDATE";
 
         String vehicleSql = "UPDATE vehicles SET availability_status = 'AVAILABLE' "
                 + "WHERE vehicle_id = ?";
@@ -124,6 +135,7 @@ public class BookingService {
             connection.setAutoCommit(false);
 
             try {
+                String actualBookingId;
                 String vehicleId;
                 String status;
 
@@ -135,6 +147,7 @@ public class BookingService {
                             throw new SQLException("Booking '" + cleanId + "' was not found.");
                         }
 
+                        actualBookingId = resultSet.getString("booking_id");
                         vehicleId = resultSet.getString("vehicle_id");
                         status = resultSet.getString("booking_status");
                     }
@@ -144,20 +157,54 @@ public class BookingService {
                     throw new SQLException("This booking is already cancelled.");
                 }
 
+                if ("COMPLETED".equalsIgnoreCase(status)) {
+                    throw new SQLException("Completed bookings are not eligible for cancellation.");
+                }
+
+                if (!"CONFIRMED".equalsIgnoreCase(status) && !"PENDING".equalsIgnoreCase(status)) {
+                    throw new SQLException("Booking status '" + status + "' cannot be cancelled.");
+                }
+
                 try (PreparedStatement cancelStatement = connection.prepareStatement(cancelSql)) {
-                    cancelStatement.setString(1, cleanId);
+                    cancelStatement.setString(1, actualBookingId);
 
                     if (cancelStatement.executeUpdate() != 1) {
                         throw new SQLException("Booking cancellation could not be completed.");
                     }
                 }
 
-                try (PreparedStatement vehicleStatement = connection.prepareStatement(vehicleSql)) {
-                    vehicleStatement.setString(1, vehicleId);
-                    vehicleStatement.executeUpdate();
+                int otherActiveCount = 0;
+                try (PreparedStatement activeStatement = connection.prepareStatement(otherActiveSql)) {
+                    activeStatement.setString(1, vehicleId);
+                    activeStatement.setString(2, actualBookingId);
+
+                    try (ResultSet activeRs = activeStatement.executeQuery()) {
+                        if (activeRs.next()) {
+                            otherActiveCount = activeRs.getInt(1);
+                        }
+                    }
+                }
+
+                String currentVehicleStatus = null;
+                try (PreparedStatement statusStatement = connection.prepareStatement(vehicleStatusSql)) {
+                    statusStatement.setString(1, vehicleId);
+
+                    try (ResultSet statusRs = statusStatement.executeQuery()) {
+                        if (statusRs.next()) {
+                            currentVehicleStatus = statusRs.getString("availability_status");
+                        }
+                    }
+                }
+
+                if (otherActiveCount == 0 && !"MAINTENANCE".equalsIgnoreCase(currentVehicleStatus)) {
+                    try (PreparedStatement vehicleStatement = connection.prepareStatement(vehicleSql)) {
+                        vehicleStatement.setString(1, vehicleId);
+                        vehicleStatement.executeUpdate();
+                    }
                 }
 
                 connection.commit();
+                cleanId = actualBookingId;
 
             } catch (Exception e) {
                 connection.rollback();
@@ -172,6 +219,97 @@ public class BookingService {
 
         System.out.println("[BookingService] Booking " + cleanId + " cancelled.");
         return true;
+    }
+
+    public List<Booking> getAllBookings() throws SQLException {
+        List<Booking> bookings = new ArrayList<>();
+        String sql = bookingSelectSql() + " ORDER BY b.created_at DESC, b.booking_id DESC";
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet resultSet = statement.executeQuery()) {
+
+            while (resultSet.next()) {
+                bookings.add(mapResultSetToBooking(resultSet));
+            }
+        }
+
+        return bookings;
+    }
+
+    public Booking getBookingById(String bookingId) throws SQLException {
+        if (bookingId == null || bookingId.trim().isEmpty()) {
+            return null;
+        }
+
+        String sql = bookingSelectSql() + " WHERE UPPER(b.booking_id) = UPPER(?)";
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setString(1, bookingId.trim());
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return mapResultSetToBooking(resultSet);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public List<Booking> getBookingsByCustomer(String customerQuery) throws SQLException {
+        if (customerQuery == null || customerQuery.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Booking> bookings = new ArrayList<>();
+        String clean = customerQuery.trim();
+        String likePattern = "%" + clean.toLowerCase() + "%";
+        String sql = bookingSelectSql()
+                + " WHERE UPPER(u.user_id) = UPPER(?) OR LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ? "
+                + "ORDER BY b.created_at DESC";
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setString(1, clean);
+            statement.setString(2, likePattern);
+            statement.setString(3, likePattern);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    bookings.add(mapResultSetToBooking(resultSet));
+                }
+            }
+        }
+
+        return bookings;
+    }
+
+    public List<Booking> getBookingsByVehicle(String vehicleId) throws SQLException {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Booking> bookings = new ArrayList<>();
+        String sql = bookingSelectSql()
+                + " WHERE UPPER(b.vehicle_id) = UPPER(?) ORDER BY b.created_at DESC";
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setString(1, vehicleId.trim());
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    bookings.add(mapResultSetToBooking(resultSet));
+                }
+            }
+        }
+
+        return bookings;
     }
 
     public List<Booking> getBookingsByCustomerId(String customerId) {
@@ -201,11 +339,11 @@ public class BookingService {
     }
 
     private String bookingSelectSql() {
-        return "SELECT b.booking_id, b.user_id, b.vehicle_id, b.rental_days, "
-                + "b.total_amount, b.booking_status, "
+        return "SELECT b.booking_id, b.user_id, b.vehicle_id, b.start_date, b.end_date, "
+                + "b.rental_days, b.total_amount, b.booking_status, b.created_at, "
                 + "u.name AS customer_name, u.email AS customer_email, "
                 + "u.phone AS customer_phone, u.driving_license_number, "
-                + "v.vehicle_type, v.brand, v.model, v.category, "
+                + "v.name AS vehicle_name, v.vehicle_type, v.brand, v.model, v.category, "
                 + "v.registration_number, v.price_per_day, v.rating, "
                 + "v.availability_status, v.seating_capacity, v.fuel_type, "
                 + "v.engine_capacity_cc, v.helmet_included "
@@ -224,14 +362,15 @@ public class BookingService {
         );
 
         String vehicleId = resultSet.getString("vehicle_id");
+        String vehicleName = resultSet.getString("vehicle_name");
         String vehicleType = resultSet.getString("vehicle_type");
         String brand = resultSet.getString("brand");
         String model = resultSet.getString("model");
         String registrationNumber = resultSet.getString("registration_number");
         double pricePerDay = resultSet.getDouble("price_per_day");
         double rating = resultSet.getDouble("rating");
-        boolean available = "AVAILABLE".equalsIgnoreCase(
-                resultSet.getString("availability_status"));
+        String availabilityStatus = resultSet.getString("availability_status");
+        boolean available = "AVAILABLE".equalsIgnoreCase(availabilityStatus);
 
         Vehicle vehicle;
 
@@ -261,6 +400,9 @@ public class BookingService {
             );
         }
 
+        vehicle.setName(vehicleName);
+        vehicle.setAvailabilityStatus(availabilityStatus);
+
         Booking booking = new Booking(
                 resultSet.getString("booking_id"),
                 customer,
@@ -268,6 +410,15 @@ public class BookingService {
                 resultSet.getInt("rental_days")
         );
 
+        Date startSqlDate = resultSet.getDate("start_date");
+        Date endSqlDate = resultSet.getDate("end_date");
+        if (startSqlDate != null) {
+            booking.setStartDate(startSqlDate.toLocalDate());
+        }
+        if (endSqlDate != null) {
+            booking.setEndDate(endSqlDate.toLocalDate());
+        }
+        booking.setBookingDate(resultSet.getTimestamp("created_at"));
         booking.setTotalAmount(resultSet.getDouble("total_amount"));
         booking.setBookingStatus(resultSet.getString("booking_status"));
 
