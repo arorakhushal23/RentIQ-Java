@@ -25,6 +25,36 @@ import java.util.UUID;
 
 public class BookingService {
 
+    public static final String UNAVAILABLE_BOOKING_MESSAGE =
+            "This vehicle is currently unavailable and cannot be booked.";
+
+    public static boolean isStatusAvailable(String availabilityStatus) {
+        return "AVAILABLE".equalsIgnoreCase(availabilityStatus != null ? availabilityStatus.trim() : "");
+    }
+
+    /**
+     * Validates that the vehicle exists and currently has AVAILABLE status in MySQL.
+     */
+    public void validateVehicleAvailableForBooking(String vehicleId) throws Exception {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            throw new IllegalArgumentException("Vehicle ID cannot be empty.");
+        }
+
+        String sql = "SELECT availability_status FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, vehicleId.trim());
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalArgumentException("Vehicle '" + vehicleId.trim() + "' was not found.");
+                }
+                if (!isStatusAvailable(rs.getString("availability_status"))) {
+                    throw new IllegalStateException(UNAVAILABLE_BOOKING_MESSAGE);
+                }
+            }
+        }
+    }
+
     public static void validateBookingDates(LocalDate startDate, LocalDate endDate) {
         if (startDate == null || endDate == null) {
             throw new IllegalArgumentException("Start date and end date cannot be null.");
@@ -102,7 +132,7 @@ public class BookingService {
                     if (!rs.next()) {
                         throw new Exception("Vehicle '" + vehicleId.trim() + "' was not found.");
                     }
-                    if ("MAINTENANCE".equalsIgnoreCase(rs.getString("availability_status"))) {
+                    if (!isStatusAvailable(rs.getString("availability_status"))) {
                         return false;
                     }
                 }
@@ -186,9 +216,8 @@ public class BookingService {
                     }
                 }
 
-                if ("MAINTENANCE".equalsIgnoreCase(currentStatus)) {
-                    throw new SQLException("Vehicle '" + dbVehicleId
-                            + "' is currently under MAINTENANCE and cannot be booked.");
+                if (!isStatusAvailable(currentStatus)) {
+                    throw new IllegalStateException(UNAVAILABLE_BOOKING_MESSAGE);
                 }
 
                 try (PreparedStatement overlapStatement = connection.prepareStatement(overlapSql)) {

@@ -367,15 +367,15 @@ public class VehicleService {
     private void displaySortedTable(String title, List<Vehicle> list) {
         System.out.println("\n==================== " + title + " ====================");
 
-        System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6s | %-12s\n",
+        System.out.printf("%-6s | %-24s | %-10s | %-16s | %-6s | %-12s\n",
                 "ID", "Brand & Model", "Category", "Price/Day", "Rating", "Status");
 
-        System.out.println("--------------------------------------------------------------------------------------");
+        System.out.println("----------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
             String status = v.isAvailable() ? "Available" : "Unavailable";
 
-            System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6.1f | %-12s\n",
+            System.out.printf("%-6s | %-24s | %-10s | %-16s | %-6.1f | %-12s\n",
                     v.getVehicleId(),
                     v.getName(),
                     v.getCategory(),
@@ -384,7 +384,7 @@ public class VehicleService {
                     status);
         }
 
-        System.out.println("======================================================================================\n");
+        System.out.println("========================================================================================\n");
     }
 
     

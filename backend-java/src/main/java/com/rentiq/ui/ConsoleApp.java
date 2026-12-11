@@ -415,15 +415,15 @@ public class ConsoleApp {
     private void printVehicleTable(String title, List<Vehicle> list) {
         System.out.println("\n==================== " + title + " (" + list.size() + ") ====================");
 
-        System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6s | %-12s\n",
+        System.out.printf("%-6s | %-24s | %-10s | %-16s | %-6s | %-12s\n",
                 "ID", "Brand & Model", "Category", "Price/Day", "Rating", "Status");
 
-        System.out.println("--------------------------------------------------------------------------------------");
+        System.out.println("----------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
             String status = v.isAvailable() ? "Available" : "Unavailable";
 
-            System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6.1f | %-12s\n",
+            System.out.printf("%-6s | %-24s | %-10s | %-16s | %-6.1f | %-12s\n",
                     v.getVehicleId(),
                     v.getName(),
                     v.getCategory(),
@@ -432,7 +432,7 @@ public class ConsoleApp {
                     status);
         }
 
-        System.out.println("======================================================================================\n");
+        System.out.println("========================================================================================\n");
     }
 
     private void handleSearchVehicles() {
@@ -517,9 +517,13 @@ public class ConsoleApp {
             return;
         }
 
-        if ("MAINTENANCE".equalsIgnoreCase(vehicle.getAvailabilityStatus())) {
-            System.out.println("[Unavailable] Vehicle '" + vehicle.getName()
-                    + "' [" + vehicle.getVehicleId() + "] is currently under MAINTENANCE and cannot be booked.\n");
+        try {
+            bookingService.validateVehicleAvailableForBooking(vehicle.getVehicleId());
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to verify vehicle availability: " + e.getMessage() + "\n");
+            return;
+        } catch (Exception e) {
+            System.out.println("\n" + e.getMessage() + "\n");
             return;
         }
 
@@ -803,8 +807,6 @@ public class ConsoleApp {
         System.out.println("\n" + result + "\n");
     }
 
-    // ==================== ADMIN DASHBOARD & MANAGEMENT ====================
-
     private boolean ensureAdminSession() {
         if (currentUser instanceof Admin) {
             return true;
@@ -951,7 +953,7 @@ public class ConsoleApp {
         String name = customName.isEmpty() ? (brand + " " + model) : customName;
 
         String registrationNumber = readNonEmptyLine("Enter Registration Number (e.g. HN-08-AC): ").toUpperCase();
-        double pricePerDay = readDouble("Enter Price Per Day (INR ₹): ", 0.01, 1000000.0);
+        double pricePerDay = readDouble("Enter Price Per Day (Rs.): ", 0.01, 1000000.0);
 
         System.out.print("Enter Initial Rating (0.0 - 5.0, press Enter for 5.0): ");
         String ratingInput = readLine();
@@ -1311,12 +1313,12 @@ public class ConsoleApp {
             return;
         }
 
-        System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-14s | %-12s\n",
+        System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-16s | %-12s\n",
                 "ID", "Name", "Type", "Brand", "Model", "Price/Day", "Availability");
-        System.out.println("---------------------------------------------------------------------------------------------------------");
+        System.out.println("-----------------------------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
-            System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-14s | %-12s\n",
+            System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-16s | %-12s\n",
                     v.getVehicleId(),
                     truncate(v.getName(), 22),
                     v.getCategory(),
@@ -1325,7 +1327,7 @@ public class ConsoleApp {
                     Vehicle.formatInr(v.getPricePerDay()),
                     v.getAvailabilityStatus());
         }
-        System.out.println("=========================================================================================================\n");
+        System.out.println("===========================================================================================================\n");
     }
 
     private void handleAdminCustomersMenu() {
@@ -1518,9 +1520,9 @@ public class ConsoleApp {
             return;
         }
 
-        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4s | %-14s | %-10s\n",
+        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4s | %-16s | %-10s\n",
                 "Booking ID", "Customer", "Vehicle", "Booked On", "Rental Dates", "Days", "Amount", "Status");
-        System.out.println("------------------------------------------------------------------------------------------------------------------------------------");
+        System.out.println("--------------------------------------------------------------------------------------------------------------------------------------");
 
         for (Booking b : bookings) {
             String custText = b.getCustomer() != null
@@ -1536,7 +1538,7 @@ public class ConsoleApp {
                     ? b.getStartDate() + " -> " + b.getEndDate()
                     : "-";
 
-            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4d | %-14s | %-10s\n",
+            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4d | %-16s | %-10s\n",
                     truncate(b.getBookingId(), 11),
                     truncate(custText, 20),
                     truncate(vehText, 22),
@@ -1546,7 +1548,7 @@ public class ConsoleApp {
                     Vehicle.formatInr(b.getTotalAmountDecimal()),
                     b.getBookingStatus());
         }
-        System.out.println("====================================================================================================================================\n");
+        System.out.println("======================================================================================================================================\n");
     }
 
     private String truncate(String text, int maxLength) {

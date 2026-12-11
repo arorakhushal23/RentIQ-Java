@@ -2,11 +2,9 @@ package com.rentiq.model;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.NumberFormat;
-import java.util.Locale;
 
 public abstract class Vehicle implements Comparable<Vehicle> {
-    private static final Locale INDIA_LOCALE = Locale.forLanguageTag("en-IN");
+    private static final String CURRENCY_PREFIX = "Rs. ";
 
     private String vehicleId;
     private String name;
@@ -218,10 +216,7 @@ public abstract class Vehicle implements Comparable<Vehicle> {
             groupedInt = sb.toString();
         }
 
-        String symbol = NumberFormat.getCurrencyInstance(INDIA_LOCALE)
-                .getCurrency()
-                .getSymbol(INDIA_LOCALE);
-        return (negative ? "-" : "") + symbol + groupedInt + decPart;
+        return (negative ? "-" : "") + CURRENCY_PREFIX + groupedInt + decPart;
     }
 
     public static String formatInr(double amount) {

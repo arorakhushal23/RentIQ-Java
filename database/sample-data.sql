@@ -22,7 +22,6 @@ ON DUPLICATE KEY UPDATE name = VALUES(name), phone = VALUES(phone);
 
 -- ----------------------------------------------------------------------------
 -- 2. Insert Sample Vehicles (7 Cars, 5 Bikes)
--- Matches in-memory fleet initialized in Main.java
 -- ----------------------------------------------------------------------------
 INSERT INTO vehicles (vehicle_id, name, vehicle_type, brand, model, category, registration_number, price_per_day, rating, availability_status, seating_capacity, fuel_type, engine_capacity_cc, helmet_included)
 VALUES
