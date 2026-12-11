@@ -5,6 +5,7 @@ import com.rentiq.model.Bike;
 import com.rentiq.model.Booking;
 import com.rentiq.model.Car;
 import com.rentiq.model.Customer;
+import com.rentiq.model.User;
 import com.rentiq.model.Vehicle;
 
 import java.math.BigDecimal;
@@ -365,6 +366,25 @@ public class BookingService {
         return true;
     }
 
+    public boolean cancelBooking(User actor, String bookingId) throws Exception {
+        if (actor == null) {
+            throw new SecurityException("Access Denied: Authentication is required to cancel a booking.");
+        }
+        if (!(actor instanceof com.rentiq.model.Admin)) {
+            Booking booking = getBookingById(bookingId);
+            if (booking != null && booking.getCustomer() != null
+                    && !booking.getCustomer().getUserId().equalsIgnoreCase(actor.getUserId())) {
+                throw new SecurityException("Access Denied: Customers can only cancel their own bookings.");
+            }
+        }
+        return cancelBooking(bookingId);
+    }
+
+    public List<Booking> getAllBookings(User actor) throws SQLException {
+        UserService.requireAdmin(actor);
+        return getAllBookings();
+    }
+
     public List<Booking> getAllBookings() throws SQLException {
         List<Booking> bookings = new ArrayList<>();
         String sql = bookingSelectSql() + " ORDER BY b.created_at DESC, b.booking_id DESC";
@@ -403,6 +423,11 @@ public class BookingService {
         return null;
     }
 
+    public List<Booking> getBookingsByCustomer(User actor, String customerQuery) throws SQLException {
+        UserService.requireAdmin(actor);
+        return getBookingsByCustomer(customerQuery);
+    }
+
     public List<Booking> getBookingsByCustomer(String customerQuery) throws SQLException {
         if (customerQuery == null || customerQuery.trim().isEmpty()) {
             return Collections.emptyList();
@@ -430,6 +455,11 @@ public class BookingService {
         }
 
         return bookings;
+    }
+
+    public List<Booking> getBookingsByVehicle(User actor, String vehicleId) throws SQLException {
+        UserService.requireAdmin(actor);
+        return getBookingsByVehicle(vehicleId);
     }
 
     public List<Booking> getBookingsByVehicle(String vehicleId) throws SQLException {

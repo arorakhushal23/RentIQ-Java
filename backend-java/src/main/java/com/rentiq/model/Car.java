@@ -61,7 +61,7 @@ public class Car extends Vehicle {
         System.out.println("Registration Number : " + getRegistrationNumber());
         System.out.println("Seating Capacity    : " + this.seatingCapacity + " Seats");
         System.out.println("Fuel Type           : " + this.fuelType);
-        System.out.println("Price Per Day       : $" + getPricePerDay());
+        System.out.println("Price Per Day       : " + formatInr(getPricePerDay()));
         System.out.println("Customer Rating     : " + String.format("%.1f", getRating()) + " / 5.0");
         System.out.println("Availability        : " + statusText);
         System.out.println("-----------------------");

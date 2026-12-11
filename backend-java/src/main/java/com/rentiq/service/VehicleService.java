@@ -3,8 +3,10 @@ package com.rentiq.service;
 import com.rentiq.database.DatabaseConnection;
 import com.rentiq.model.Bike;
 import com.rentiq.model.Car;
+import com.rentiq.model.User;
 import com.rentiq.model.Vehicle;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -68,6 +70,10 @@ public class VehicleService {
     }
 
     public void compareVehicles(String id1, String id2) {
+        compareVehicles(null, id1, id2);
+    }
+
+    public void compareVehicles(String userId, String id1, String id2) {
         Vehicle v1 = searchVehicleById(id1);
         Vehicle v2 = searchVehicleById(id2);
 
@@ -76,8 +82,8 @@ public class VehicleService {
             return;
         }
 
-        recordRecentlyViewed(v1);
-        recordRecentlyViewed(v2);
+        recordRecentlyViewed(userId, v1);
+        recordRecentlyViewed(userId, v2);
 
         String v1Status = v1.isAvailable() ? "AVAILABLE" : "RENTED / UNAVAILABLE";
         String v2Status = v2.isAvailable() ? "AVAILABLE" : "RENTED / UNAVAILABLE";
@@ -104,10 +110,10 @@ public class VehicleService {
                 v1.getRegistrationNumber(),
                 v2.getRegistrationNumber());
 
-        System.out.printf("%-22s | $%-30.2f | $%-30.2f\n",
+        System.out.printf("%-22s | %-31s | %-31s\n",
                 "Daily Rate",
-                v1.getPricePerDay(),
-                v2.getPricePerDay());
+                Vehicle.formatInr(v1.getPricePerDay()),
+                Vehicle.formatInr(v2.getPricePerDay()));
 
         System.out.printf("%-22s | %-31s | %-31s\n",
                 "Customer Rating",
@@ -126,29 +132,33 @@ public class VehicleService {
 
         System.out.println("------------------------------------------------------------------------------------------");
 
-        if (v1.getPricePerDay() < v2.getPricePerDay()) {
-            double diff = v2.getPricePerDay() - v1.getPricePerDay();
+        BigDecimal p1 = BigDecimal.valueOf(v1.getPricePerDay());
+        BigDecimal p2 = BigDecimal.valueOf(v2.getPricePerDay());
+        int cmp = p1.compareTo(p2);
 
-            System.out.printf("* Price Advantage : [%s] %s is $%.2f/day cheaper than [%s] %s.\n",
+        if (cmp < 0) {
+            BigDecimal diff = p2.subtract(p1);
+
+            System.out.printf("* Price Advantage : [%s] %s is %s/day cheaper than [%s] %s.\n",
                     v1.getVehicleId(),
                     v1.getName(),
-                    diff,
+                    Vehicle.formatInr(diff),
                     v2.getVehicleId(),
                     v2.getName());
 
-        } else if (v2.getPricePerDay() < v1.getPricePerDay()) {
-            double diff = v1.getPricePerDay() - v2.getPricePerDay();
+        } else if (cmp > 0) {
+            BigDecimal diff = p1.subtract(p2);
 
-            System.out.printf("* Price Advantage : [%s] %s is $%.2f/day cheaper than [%s] %s.\n",
+            System.out.printf("* Price Advantage : [%s] %s is %s/day cheaper than [%s] %s.\n",
                     v2.getVehicleId(),
                     v2.getName(),
-                    diff,
+                    Vehicle.formatInr(diff),
                     v1.getVehicleId(),
                     v1.getName());
 
         } else {
-            System.out.println("* Price Advantage : Both vehicles have the same daily rental rate ($"
-                    + v1.getPricePerDay() + ").");
+            System.out.println("* Price Advantage : Both vehicles have the same daily rental rate ("
+                    + Vehicle.formatInr(v1.getPricePerDay()) + ").");
         }
 
         System.out.println("==========================================================================================\n");
@@ -173,10 +183,26 @@ public class VehicleService {
     }
 
     public void recordRecentlyViewed(Vehicle vehicle) {
-        if (vehicle == null) {
+        recordRecentlyViewed(null, vehicle);
+    }
+
+    public void recordRecentlyViewed(String userId, Vehicle vehicle) {
+        if (vehicle == null || vehicle.getVehicleId() == null) {
             return;
         }
 
+        addToInMemoryRecentlyViewed(vehicle);
+
+        if (userId != null && !userId.trim().isEmpty()) {
+            try {
+                saveRecentlyViewedToDatabase(userId.trim(), vehicle.getVehicleId().trim());
+            } catch (SQLException e) {
+                System.out.println("[Database Warning] Could not persist recently viewed vehicle: " + e.getMessage());
+            }
+        }
+    }
+
+    private void addToInMemoryRecentlyViewed(Vehicle vehicle) {
         for (int i = 0; i < recentlyViewedVehicles.size(); i++) {
             if (recentlyViewedVehicles.get(i).getVehicleId()
                     .equalsIgnoreCase(vehicle.getVehicleId())) {
@@ -193,8 +219,97 @@ public class VehicleService {
         }
     }
 
+    public void clearInMemoryRecentlyViewed() {
+        recentlyViewedVehicles.clear();
+    }
+
     public List<Vehicle> getRecentlyViewedVehicles() {
         return Collections.unmodifiableList(this.recentlyViewedVehicles);
+    }
+
+    public List<Vehicle> getRecentlyViewedVehicles(String userId) throws SQLException {
+        if (userId == null || userId.trim().isEmpty()) {
+            return getRecentlyViewedVehicles();
+        }
+
+        List<Vehicle> list = new ArrayList<>();
+        String sql = "SELECT v.* FROM recently_viewed_vehicles r "
+                + "JOIN vehicles v ON r.vehicle_id = v.vehicle_id "
+                + "WHERE UPPER(r.user_id) = UPPER(?) "
+                + "ORDER BY r.viewed_at DESC, r.id DESC "
+                + "LIMIT ?";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setString(1, userId.trim());
+            pstmt.setInt(2, MAX_RECENTLY_VIEWED);
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapResultSetToVehicle(rs));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    public void loadRecentlyViewedForUser(String userId) throws SQLException {
+        recentlyViewedVehicles.clear();
+        if (userId == null || userId.trim().isEmpty()) {
+            return;
+        }
+        List<Vehicle> dbRecent = getRecentlyViewedVehicles(userId);
+        recentlyViewedVehicles.addAll(dbRecent);
+    }
+
+    private void saveRecentlyViewedToDatabase(String userId, String vehicleId) throws SQLException {
+        String deleteExistingSql = "DELETE FROM recently_viewed_vehicles "
+                + "WHERE UPPER(user_id) = UPPER(?) AND UPPER(vehicle_id) = UPPER(?)";
+        String insertSql = "INSERT INTO recently_viewed_vehicles (user_id, vehicle_id, viewed_at) "
+                + "VALUES (?, ?, CURRENT_TIMESTAMP(6))";
+        String trimSql = "DELETE FROM recently_viewed_vehicles "
+                + "WHERE UPPER(user_id) = UPPER(?) "
+                + "AND id NOT IN ("
+                + "  SELECT id FROM ("
+                + "    SELECT id FROM recently_viewed_vehicles "
+                + "    WHERE UPPER(user_id) = UPPER(?) "
+                + "    ORDER BY viewed_at DESC, id DESC "
+                + "    LIMIT ?"
+                + "  ) AS recent_keep"
+                + ")";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement delStmt = conn.prepareStatement(deleteExistingSql)) {
+                    delStmt.setString(1, userId);
+                    delStmt.setString(2, vehicleId);
+                    delStmt.executeUpdate();
+                }
+
+                try (PreparedStatement insStmt = conn.prepareStatement(insertSql)) {
+                    insStmt.setString(1, userId);
+                    insStmt.setString(2, vehicleId);
+                    insStmt.executeUpdate();
+                }
+
+                try (PreparedStatement trimStmt = conn.prepareStatement(trimSql)) {
+                    trimStmt.setString(1, userId);
+                    trimStmt.setString(2, userId);
+                    trimStmt.setInt(3, MAX_RECENTLY_VIEWED);
+                    trimStmt.executeUpdate();
+                }
+
+                conn.commit();
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
     }
 
     public void displayVehiclesSortedByPriceAsc() {
@@ -252,24 +367,24 @@ public class VehicleService {
     private void displaySortedTable(String title, List<Vehicle> list) {
         System.out.println("\n==================== " + title + " ====================");
 
-        System.out.printf("%-6s | %-24s | %-10s | %-10s | %-6s | %-12s\n",
+        System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6s | %-12s\n",
                 "ID", "Brand & Model", "Category", "Price/Day", "Rating", "Status");
 
-        System.out.println("----------------------------------------------------------------------------------");
+        System.out.println("--------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
             String status = v.isAvailable() ? "Available" : "Unavailable";
 
-            System.out.printf("%-6s | %-24s | %-10s | $%-9.2f | %-6.1f | %-12s\n",
+            System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6.1f | %-12s\n",
                     v.getVehicleId(),
                     v.getName(),
                     v.getCategory(),
-                    v.getPricePerDay(),
+                    Vehicle.formatInr(v.getPricePerDay()),
                     v.getRating(),
                     status);
         }
 
-        System.out.println("==================================================================================\n");
+        System.out.println("======================================================================================\n");
     }
 
     
@@ -331,6 +446,11 @@ public class VehicleService {
         return null;
     }
 
+    public void addVehicle(User actor, Vehicle vehicle) throws Exception {
+        UserService.requireAdmin(actor);
+        addVehicle(vehicle);
+    }
+
     public void addVehicle(Vehicle vehicle) throws Exception {
         validateVehicleData(vehicle);
 
@@ -388,6 +508,11 @@ public class VehicleService {
         }
 
         loadVehiclesFromDatabase();
+    }
+
+    public void updateVehicle(User actor, Vehicle vehicle) throws Exception {
+        UserService.requireAdmin(actor);
+        updateVehicle(vehicle);
     }
 
     public void updateVehicle(Vehicle vehicle) throws Exception {
@@ -451,6 +576,11 @@ public class VehicleService {
         }
     }
 
+    public void deleteVehicle(User actor, String vehicleId) throws Exception {
+        UserService.requireAdmin(actor);
+        deleteVehicle(vehicleId);
+    }
+
     public void deleteVehicle(String vehicleId) throws Exception {
         if (vehicleId == null || vehicleId.trim().isEmpty()) {
             throw new Exception("Validation Failed: Vehicle ID cannot be empty.");
@@ -487,6 +617,11 @@ public class VehicleService {
 
         removeFromRecentlyViewed(cleanId);
         loadVehiclesFromDatabase();
+    }
+
+    public void updateVehicleAvailability(User actor, String vehicleId, String newStatus, String reason) throws Exception {
+        UserService.requireAdmin(actor);
+        updateVehicleAvailability(vehicleId, newStatus, reason);
     }
 
     public void updateVehicleAvailability(String vehicleId, String newStatus, String reason) throws Exception {
@@ -572,23 +707,25 @@ public class VehicleService {
         if (vehicle == null) {
             throw new Exception("Validation Failed: Vehicle cannot be null.");
         }
-        if (vehicle.getVehicleId() == null || vehicle.getVehicleId().trim().isEmpty()) {
-            throw new Exception("Validation Failed: Vehicle ID cannot be empty.");
+        if (vehicle.getVehicleId() == null || !vehicle.getVehicleId().trim().matches("^[A-Za-z0-9_-]{2,50}$")) {
+            throw new Exception("Validation Failed: Vehicle ID must be 2-50 alphanumeric, '-' or '_' characters.");
         }
-        if (vehicle.getBrand() == null || vehicle.getBrand().trim().isEmpty()) {
-            throw new Exception("Validation Failed: Brand cannot be empty.");
+        if (vehicle.getBrand() == null || vehicle.getBrand().trim().isEmpty() || vehicle.getBrand().trim().length() > 50) {
+            throw new Exception("Validation Failed: Brand must be 1-50 characters.");
         }
-        if (vehicle.getModel() == null || vehicle.getModel().trim().isEmpty()) {
-            throw new Exception("Validation Failed: Model cannot be empty.");
+        if (vehicle.getModel() == null || vehicle.getModel().trim().isEmpty() || vehicle.getModel().trim().length() > 50) {
+            throw new Exception("Validation Failed: Model must be 1-50 characters.");
         }
-        if (vehicle.getName() == null || vehicle.getName().trim().isEmpty()) {
-            throw new Exception("Validation Failed: Vehicle name cannot be empty.");
+        if (vehicle.getName() == null || vehicle.getName().trim().isEmpty() || vehicle.getName().trim().length() > 100) {
+            throw new Exception("Validation Failed: Vehicle name must be 1-100 characters.");
         }
-        if (vehicle.getRegistrationNumber() == null || vehicle.getRegistrationNumber().trim().isEmpty()) {
-            throw new Exception("Validation Failed: Registration number cannot be empty.");
+        if (vehicle.getRegistrationNumber() == null || vehicle.getRegistrationNumber().trim().isEmpty()
+                || vehicle.getRegistrationNumber().trim().length() > 50) {
+            throw new Exception("Validation Failed: Registration number must be 1-50 characters.");
         }
-        if (vehicle.getPricePerDay() <= 0) {
-            throw new Exception("Validation Failed: Price per day must be greater than 0.");
+        if (vehicle.getPricePerDay() <= 0 || vehicle.getPricePerDay() > 1000000.0) {
+            throw new Exception("Validation Failed: Price per day must be between "
+                    + Vehicle.formatInr(0.01) + " and " + Vehicle.formatInr(1000000.0) + ".");
         }
         if (vehicle.getRating() < 0.0 || vehicle.getRating() > 5.0) {
             throw new Exception("Validation Failed: Rating must be between 0.0 and 5.0.");

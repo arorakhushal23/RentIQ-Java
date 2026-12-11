@@ -44,51 +44,54 @@ public class ConsoleApp {
         try {
             while (running) {
                 displayMainMenu();
-                int choice = readInt("Enter your choice (1-12): ", 1, 12);
+                int choice = readInt("Enter your choice (1-13): ", 1, 13);
 
                 switch (choice) {
                     case 1:
+                        handleAdminLogin();
+                        break;
+                    case 2:
                         if (currentUser instanceof Customer) {
                             System.out.println("\n[Access Denied] Customers cannot register administrator accounts.\n");
                         } else {
                             handleRegisterAdmin();
                         }
                         break;
-                    case 2:
-                        if (currentUser instanceof Customer) {
-                            System.out.println("\n[Access Denied] Administrator privileges are required to view database statistics.\n");
+                    case 3:
+                        if (!(currentUser instanceof Admin)) {
+                            System.out.println("\n[Access Denied] Administrator login is required to view database statistics.\n");
                         } else {
                             handleViewDatabaseStatistics();
                         }
                         break;
-                    case 3:
+                    case 4:
                         handleRegisterCustomer();
                         break;
-                    case 4:
+                    case 5:
                         handleAccountOrLogin();
                         break;
-                    case 5:
+                    case 6:
                         handleViewVehicles();
                         break;
-                    case 6:
+                    case 7:
                         handleSearchVehicles();
                         break;
-                    case 7:
+                    case 8:
                         handleCompareVehicles();
                         break;
-                    case 8:
+                    case 9:
                         handleBookVehicle();
                         break;
-                    case 9:
+                    case 10:
                         handleViewMyBookings();
                         break;
-                    case 10:
+                    case 11:
                         handleCancelBooking();
                         break;
-                    case 11:
+                    case 12:
                         handleRecentlyViewedVehicles();
                         break;
-                    case 12:
+                    case 13:
                         System.out.println("\n[Console] Thank you for using RentIQ Vehicle Rental System. Goodbye!");
                         running = false;
                         break;
@@ -123,30 +126,31 @@ public class ConsoleApp {
         }
 
         System.out.println("----------------------------------------------------");
-        System.out.println(" 1. Register Admin");
-        System.out.println(" 2. Database Statistics");
-        System.out.println(" 3. Register Customer");
+        System.out.println(" 1. Admin Login");
+        System.out.println(" 2. Register Admin");
+        System.out.println(" 3. Database Statistics");
+        System.out.println(" 4. Register Customer");
 
         if (currentUser != null) {
-            System.out.printf(" 4. Manage Account / Logout (%s)\n", currentUser.getName());
+            System.out.printf(" 5. Manage Account / Logout (%s)\n", currentUser.getName());
         } else {
-            System.out.println(" 4. Login");
+            System.out.println(" 5. Login");
         }
 
-        System.out.println(" 5. View All Vehicles");
-        System.out.println(" 6. Search Vehicles");
-        System.out.println(" 7. Compare Vehicles");
-        System.out.println(" 8. Book Vehicle");
-        System.out.println(" 9. View My Bookings");
-        System.out.println("10. Cancel Booking");
-        System.out.println("11. Recently Viewed Vehicles");
-        System.out.println("12. Exit");
+        System.out.println(" 6. View All Vehicles");
+        System.out.println(" 7. Search Vehicles");
+        System.out.println(" 8. Compare Vehicles");
+        System.out.println(" 9. Book Vehicle");
+        System.out.println("10. View My Bookings");
+        System.out.println("11. Cancel Booking");
+        System.out.println("12. Recently Viewed Vehicles");
+        System.out.println("13. Exit");
         System.out.println("----------------------------------------------------");
     }
 
     private void handleRegisterCustomer() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("           3. CUSTOMER REGISTRATION                 ");
+        System.out.println("           4. CUSTOMER REGISTRATION                 ");
         System.out.println("----------------------------------------------------");
 
         System.out.print("Enter Full Name: ");
@@ -155,7 +159,7 @@ public class ConsoleApp {
         System.out.print("Enter Email Address (e.g. user@example.com): ");
         String email = readLine();
 
-        System.out.print("Enter Phone Number (min 7 digits): ");
+        System.out.print("Enter Phone Number (10-digit Indian mobile, e.g. +91 98765 43210): ");
         String phone = readLine();
 
         System.out.print("Enter Password: ");
@@ -181,6 +185,7 @@ public class ConsoleApp {
 
             if ("y".equalsIgnoreCase(autoLogin)) {
                 this.currentUser = registered;
+                vehicleService.loadRecentlyViewedForUser(registered.getUserId());
                 System.out.println("[Session] You are now logged in as "
                         + registered.getName() + ".\n");
             }
@@ -201,7 +206,7 @@ public class ConsoleApp {
         System.out.print("Enter Email Address: ");
         String email = readLine();
 
-        System.out.print("Enter Phone Number: ");
+        System.out.print("Enter Phone Number (10-digit Indian mobile, e.g. +91 98765 43210): ");
         String phone = readLine();
 
         System.out.print("Enter Password: ");
@@ -237,7 +242,7 @@ public class ConsoleApp {
 
     private void handleAccountOrLogin() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("          4. LOGIN & SESSION MANAGEMENT             ");
+        System.out.println("          5. LOGIN & SESSION MANAGEMENT             ");
         System.out.println("----------------------------------------------------");
 
         if (currentUser != null) {
@@ -254,41 +259,87 @@ public class ConsoleApp {
                 System.out.println("[Session] Logged out successfully from "
                         + currentUser.getName() + ".\n");
                 currentUser = null;
+                vehicleService.clearInMemoryRecentlyViewed();
             } else if (opt == 2) {
                 currentUser = null;
-                performLogin();
+                vehicleService.clearInMemoryRecentlyViewed();
+                performLogin(false);
             }
 
         } else {
-            performLogin();
+            performLogin(false);
         }
     }
 
-    private void performLogin() {
+    private void handleAdminLogin() {
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("                 1. ADMIN LOGIN                     ");
+        System.out.println("----------------------------------------------------");
+
+        if (currentUser instanceof Admin) {
+            handleAdminDashboard();
+            return;
+        }
+        if (currentUser instanceof Customer) {
+            System.out.println("[Access Denied] Customer accounts cannot access the Admin Dashboard. Please logout first.\n");
+            return;
+        }
+
+        performLogin(true);
+    }
+
+    private void performLogin(boolean adminOnly) {
         System.out.print("Enter Email Address: ");
         String email = readLine();
 
+        try {
+            UserService.validateEmailFormat(email);
+        } catch (Exception e) {
+            System.out.println("\n[Validation Error] " + e.getMessage() + "\n");
+            return;
+        }
+
         System.out.print("Enter Password: ");
         String password = readLine();
+        if (password.isEmpty()) {
+            System.out.println("\n[Validation Error] Password cannot be empty.\n");
+            return;
+        }
 
-        User user = userService.authenticate(email, password);
+        try {
+            User user = adminOnly
+                    ? userService.authenticateAdmin(email, password)
+                    : userService.authenticate(email, password);
 
-        if (user != null) {
+            if (user == null) {
+                System.out.println("\n[Login Failed] Invalid "
+                        + (adminOnly ? "administrator " : "")
+                        + "email or password. Please verify credentials.\n");
+                return;
+            }
+
             currentUser = user;
             System.out.println("\n[Success] Login successful! Welcome back, "
                     + user.getName() + ".\n");
+
             if (user instanceof Admin) {
                 ((Admin) user).displayAdminPrivileges();
                 handleAdminDashboard();
+            } else if (user instanceof Customer) {
+                try {
+                    vehicleService.loadRecentlyViewedForUser(user.getUserId());
+                } catch (SQLException e) {
+                    System.out.println("[Database Warning] Unable to load recently viewed history: " + e.getMessage());
+                }
             }
-        } else {
-            System.out.println("\n[Login Failed] Invalid email or password. Please verify credentials.\n");
+        } catch (SecurityException e) {
+            System.out.println("\n[" + e.getMessage() + "]\n");
         }
     }
 
     private void handleViewVehicles() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("                5. VEHICLE CATALOG                  ");
+        System.out.println("                6. VEHICLE CATALOG                  ");
         System.out.println("----------------------------------------------------");
 
         System.out.println("1. View All Fleet Vehicles");
@@ -343,29 +394,29 @@ public class ConsoleApp {
     private void printVehicleTable(String title, List<Vehicle> list) {
         System.out.println("\n==================== " + title + " (" + list.size() + ") ====================");
 
-        System.out.printf("%-6s | %-24s | %-10s | %-10s | %-6s | %-12s\n",
+        System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6s | %-12s\n",
                 "ID", "Brand & Model", "Category", "Price/Day", "Rating", "Status");
 
-        System.out.println("----------------------------------------------------------------------------------");
+        System.out.println("--------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
             String status = v.isAvailable() ? "Available" : "Unavailable";
 
-            System.out.printf("%-6s | %-24s | %-10s | $%-9.2f | %-6.1f | %-12s\n",
+            System.out.printf("%-6s | %-24s | %-10s | %-14s | %-6.1f | %-12s\n",
                     v.getVehicleId(),
                     v.getName(),
                     v.getCategory(),
-                    v.getPricePerDay(),
+                    Vehicle.formatInr(v.getPricePerDay()),
                     v.getRating(),
                     status);
         }
 
-        System.out.println("==================================================================================\n");
+        System.out.println("======================================================================================\n");
     }
 
     private void handleSearchVehicles() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("                6. SEARCH VEHICLES                  ");
+        System.out.println("                7. SEARCH VEHICLES                  ");
         System.out.println("----------------------------------------------------");
 
         System.out.print("Enter search keyword (Brand, Model, or Car/Bike): ");
@@ -378,15 +429,16 @@ public class ConsoleApp {
         } else {
             printVehicleTable("Search Results for '" + keyword + "'", results);
 
+            String customerId = getCurrentCustomerIdOrNull();
             for (Vehicle v : results) {
-                vehicleService.recordRecentlyViewed(v);
+                vehicleService.recordRecentlyViewed(customerId, v);
             }
         }
     }
 
     private void handleCompareVehicles() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("                7. COMPARE VEHICLES                 ");
+        System.out.println("                8. COMPARE VEHICLES                 ");
         System.out.println("----------------------------------------------------");
 
         System.out.print("Enter First Vehicle ID (e.g. V101): ");
@@ -395,12 +447,12 @@ public class ConsoleApp {
         System.out.print("Enter Second Vehicle ID (e.g. V102, B201): ");
         String id2 = readLine();
 
-        vehicleService.compareVehicles(id1, id2);
+        vehicleService.compareVehicles(getCurrentCustomerIdOrNull(), id1, id2);
     }
 
     private void handleBookVehicle() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("                8. BOOK A VEHICLE                   ");
+        System.out.println("                9. BOOK A VEHICLE                   ");
         System.out.println("----------------------------------------------------");
 
         Customer customerToBook;
@@ -450,7 +502,7 @@ public class ConsoleApp {
             return;
         }
 
-        vehicleService.recordRecentlyViewed(vehicle);
+        vehicleService.recordRecentlyViewed(getCurrentCustomerIdOrNull(), vehicle);
 
         LocalDate today = LocalDate.now();
         LocalDate startDate;
@@ -490,9 +542,9 @@ public class ConsoleApp {
                     + " [" + vehicle.getVehicleId() + "]");
             System.out.println("Start Date     : " + startDate);
             System.out.println("End Date       : " + endDate + " (Exclusive Checkout)");
-            System.out.println("Daily Rate     : $" + String.format("%.2f", ratePerDay) + " / day");
+            System.out.println("Daily Rate     : " + Vehicle.formatInr(ratePerDay) + " / day");
             System.out.println("Duration       : " + days + " day(s)");
-            System.out.println("Total Amount   : $" + String.format("%.2f", totalAmount));
+            System.out.println("Total Amount   : " + Vehicle.formatInr(totalAmount));
             System.out.println("===================================================");
 
             System.out.print("Confirm this booking? (y/N): ");
@@ -531,7 +583,7 @@ public class ConsoleApp {
 
     private void handleViewMyBookings() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("                9. VIEW BOOKINGS                    ");
+        System.out.println("               10. VIEW BOOKINGS                    ");
         System.out.println("----------------------------------------------------");
 
         String customerId;
@@ -566,7 +618,7 @@ public class ConsoleApp {
 
     private void handleCancelBooking() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("               10. CANCEL A BOOKING                  ");
+        System.out.println("               11. CANCEL A BOOKING                  ");
         System.out.println("----------------------------------------------------");
 
         String bookingId = readNonEmptyLine("Enter Booking ID to cancel (e.g. BK-1001): ");
@@ -599,7 +651,7 @@ public class ConsoleApp {
                 return;
             }
 
-            boolean success = bookingService.cancelBooking(booking.getBookingId());
+            boolean success = bookingService.cancelBooking(currentUser, booking.getBookingId());
 
             if (success) {
                 System.out.println("\n[Success] Booking " + booking.getBookingId() + " has been cancelled.");
@@ -613,16 +665,33 @@ public class ConsoleApp {
 
     private void handleRecentlyViewedVehicles() {
         System.out.println("\n----------------------------------------------------");
-        System.out.println("           11. RECENTLY VIEWED VEHICLES              ");
+        System.out.println("           12. RECENTLY VIEWED VEHICLES              ");
         System.out.println("----------------------------------------------------");
 
-        List<Vehicle> recent = vehicleService.getRecentlyViewedVehicles();
+        List<Vehicle> recent;
+        if (currentUser instanceof Customer) {
+            try {
+                recent = vehicleService.getRecentlyViewedVehicles(currentUser.getUserId());
+            } catch (SQLException e) {
+                System.out.println("[Database Error] Unable to load recently viewed vehicles: " + e.getMessage() + "\n");
+                return;
+            }
+        } else {
+            recent = vehicleService.getRecentlyViewedVehicles();
+        }
 
         if (recent.isEmpty()) {
-            System.out.println("No vehicles viewed recently in this session.\n");
+            System.out.println("No vehicles viewed recently.\n");
         } else {
             printVehicleTable("Recently Viewed Vehicles", recent);
         }
+    }
+
+    private String getCurrentCustomerIdOrNull() {
+        if (currentUser instanceof Customer) {
+            return currentUser.getUserId();
+        }
+        return null;
     }
 
     // ==================== ADMIN DASHBOARD & MANAGEMENT ====================
@@ -677,6 +746,7 @@ public class ConsoleApp {
                 case 6:
                     System.out.println("\n[Session] Admin " + admin.getName() + " logged out.\n");
                     currentUser = null;
+                    vehicleService.clearInMemoryRecentlyViewed();
                     inDashboard = false;
                     break;
                 default:
@@ -772,7 +842,7 @@ public class ConsoleApp {
         String name = customName.isEmpty() ? (brand + " " + model) : customName;
 
         String registrationNumber = readNonEmptyLine("Enter Registration Number (e.g. HN-08-AC): ").toUpperCase();
-        double pricePerDay = readDouble("Enter Price Per Day ($): ", 0.01, 100000.0);
+        double pricePerDay = readDouble("Enter Price Per Day (INR ₹): ", 0.01, 1000000.0);
 
         System.out.print("Enter Initial Rating (0.0 - 5.0, press Enter for 5.0): ");
         String ratingInput = readLine();
@@ -811,7 +881,7 @@ public class ConsoleApp {
         newVehicle.setAvailabilityStatus(statusChoice == 1 ? "AVAILABLE" : "MAINTENANCE");
 
         try {
-            vehicleService.addVehicle(newVehicle);
+            vehicleService.addVehicle(currentUser, newVehicle);
             System.out.println("\n[Success] Vehicle added to MySQL successfully!");
             newVehicle.displayVehicleDetails();
         } catch (Exception e) {
@@ -882,7 +952,7 @@ public class ConsoleApp {
             vehicle.setRegistrationNumber(reg.toUpperCase());
         }
 
-        System.out.print("Price Per Day [$" + String.format("%.2f", vehicle.getPricePerDay()) + "]: ");
+        System.out.print("Price Per Day [" + Vehicle.formatInr(vehicle.getPricePerDay()) + "]: ");
         String priceInput = readLine();
         if (!priceInput.isEmpty()) {
             try {
@@ -968,7 +1038,7 @@ public class ConsoleApp {
         }
 
         try {
-            vehicleService.updateVehicle(vehicle);
+            vehicleService.updateVehicle(currentUser, vehicle);
             System.out.println("\n[Success] Vehicle updated in MySQL and fleet refreshed!\n");
         } catch (Exception e) {
             System.out.println("\n[Update Error] " + e.getMessage() + "\n");
@@ -1018,7 +1088,7 @@ public class ConsoleApp {
         }
 
         try {
-            vehicleService.deleteVehicle(vehicle.getVehicleId());
+            vehicleService.deleteVehicle(currentUser, vehicle.getVehicleId());
             System.out.println("\n[Success] Vehicle '" + vehicle.getVehicleId()
                     + "' deleted from MySQL.\n");
         } catch (Exception e) {
@@ -1116,7 +1186,7 @@ public class ConsoleApp {
         }
 
         try {
-            vehicleService.updateVehicleAvailability(vehicle.getVehicleId(), targetStatus, reason);
+            vehicleService.updateVehicleAvailability(currentUser, vehicle.getVehicleId(), targetStatus, reason);
             System.out.println("\n[Success] Vehicle '" + vehicle.getVehicleId()
                     + "' availability updated to " + targetStatus + ".\n");
         } catch (Exception e) {
@@ -1132,21 +1202,21 @@ public class ConsoleApp {
             return;
         }
 
-        System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-10s | %-12s\n",
+        System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-14s | %-12s\n",
                 "ID", "Name", "Type", "Brand", "Model", "Price/Day", "Availability");
-        System.out.println("-----------------------------------------------------------------------------------------------------");
+        System.out.println("---------------------------------------------------------------------------------------------------------");
 
         for (Vehicle v : list) {
-            System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | $%-9.2f | %-12s\n",
+            System.out.printf("%-7s | %-22s | %-5s | %-13s | %-15s | %-14s | %-12s\n",
                     v.getVehicleId(),
                     truncate(v.getName(), 22),
                     v.getCategory(),
                     truncate(v.getBrand(), 13),
                     truncate(v.getModel(), 15),
-                    v.getPricePerDay(),
+                    Vehicle.formatInr(v.getPricePerDay()),
                     v.getAvailabilityStatus());
         }
-        System.out.println("=====================================================================================================\n");
+        System.out.println("=========================================================================================================\n");
     }
 
     private void handleAdminCustomersMenu() {
@@ -1168,19 +1238,19 @@ public class ConsoleApp {
             switch (choice) {
                 case 1:
                     try {
-                        List<Customer> customers = userService.getAllCustomers();
+                        List<Customer> customers = userService.getAllCustomers(currentUser);
                         printCustomersTable("Registered Customers", customers);
-                    } catch (SQLException e) {
-                        System.out.println("[Database Error] Unable to fetch customers: " + e.getMessage());
+                    } catch (Exception e) {
+                        System.out.println("[Error] Unable to fetch customers: " + e.getMessage());
                     }
                     break;
                 case 2:
                     String query = readNonEmptyLine("Enter Customer ID, Name, or Email to search: ");
                     try {
-                        List<Customer> matches = userService.searchCustomer(query);
+                        List<Customer> matches = userService.searchCustomer(currentUser, query);
                         printCustomersTable("Customer Search Results for '" + query + "'", matches);
-                    } catch (SQLException e) {
-                        System.out.println("[Database Error] Unable to search customers: " + e.getMessage());
+                    } catch (Exception e) {
+                        System.out.println("[Error] Unable to search customers: " + e.getMessage());
                     }
                     break;
                 case 3:
@@ -1210,7 +1280,7 @@ public class ConsoleApp {
                     truncate(c.getUserId(), 13),
                     truncate(c.getName(), 20),
                     truncate(c.getEmail(), 26),
-                    truncate(c.getPhoneNumber(), 15),
+                    truncate(c.getFormattedPhoneNumber(), 15),
                     truncate(c.getDrivingLicenseNumber(), 15));
         }
         System.out.println("==================================================================================================\n");
@@ -1222,10 +1292,10 @@ public class ConsoleApp {
         }
 
         try {
-            List<Booking> bookings = bookingService.getAllBookings();
+            List<Booking> bookings = bookingService.getAllBookings(currentUser);
             printAdminBookingsTable("All System Bookings", bookings);
-        } catch (SQLException e) {
-            System.out.println("[Database Error] Unable to load bookings: " + e.getMessage());
+        } catch (Exception e) {
+            System.out.println("[Error] Unable to load bookings: " + e.getMessage());
         }
     }
 
@@ -1264,19 +1334,19 @@ public class ConsoleApp {
                 case 2:
                     String customerQuery = readNonEmptyLine("Enter Customer ID, Name, or Email: ");
                     try {
-                        List<Booking> byCustomer = bookingService.getBookingsByCustomer(customerQuery);
+                        List<Booking> byCustomer = bookingService.getBookingsByCustomer(currentUser, customerQuery);
                         printAdminBookingsTable("Bookings for Customer '" + customerQuery + "'", byCustomer);
-                    } catch (SQLException e) {
-                        System.out.println("[Database Error] Unable to fetch bookings: " + e.getMessage());
+                    } catch (Exception e) {
+                        System.out.println("[Error] Unable to fetch bookings: " + e.getMessage());
                     }
                     break;
                 case 3:
                     String vehicleId = readNonEmptyLine("Enter Vehicle ID (e.g. V101): ");
                     try {
-                        List<Booking> byVehicle = bookingService.getBookingsByVehicle(vehicleId);
+                        List<Booking> byVehicle = bookingService.getBookingsByVehicle(currentUser, vehicleId);
                         printAdminBookingsTable("Bookings for Vehicle '" + vehicleId + "'", byVehicle);
-                    } catch (SQLException e) {
-                        System.out.println("[Database Error] Unable to fetch bookings: " + e.getMessage());
+                    } catch (Exception e) {
+                        System.out.println("[Error] Unable to fetch bookings: " + e.getMessage());
                     }
                     break;
                 case 4:
@@ -1322,7 +1392,7 @@ public class ConsoleApp {
         }
 
         try {
-            if (bookingService.cancelBooking(booking.getBookingId())) {
+            if (bookingService.cancelBooking(currentUser, booking.getBookingId())) {
                 vehicleService.loadVehiclesFromDatabase();
                 System.out.println("[Success] Booking cancelled and vehicle availability updated.\n");
             }
@@ -1339,9 +1409,9 @@ public class ConsoleApp {
             return;
         }
 
-        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4s | %-10s | %-10s\n",
+        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4s | %-14s | %-10s\n",
                 "Booking ID", "Customer", "Vehicle", "Booked On", "Rental Dates", "Days", "Amount", "Status");
-        System.out.println("--------------------------------------------------------------------------------------------------------------------------------");
+        System.out.println("------------------------------------------------------------------------------------------------------------------------------------");
 
         for (Booking b : bookings) {
             String custText = b.getCustomer() != null
@@ -1357,17 +1427,17 @@ public class ConsoleApp {
                     ? b.getStartDate() + " -> " + b.getEndDate()
                     : "-";
 
-            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4d | $%-9.2f | %-10s\n",
+            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4d | %-14s | %-10s\n",
                     truncate(b.getBookingId(), 11),
                     truncate(custText, 20),
                     truncate(vehText, 22),
                     bookedOn,
                     truncate(rentalDates, 24),
                     b.getRentalDays(),
-                    b.getTotalAmount(),
+                    Vehicle.formatInr(b.getTotalAmountDecimal()),
                     b.getBookingStatus());
         }
-        System.out.println("================================================================================================================================\n");
+        System.out.println("====================================================================================================================================\n");
     }
 
     private String truncate(String text, int maxLength) {

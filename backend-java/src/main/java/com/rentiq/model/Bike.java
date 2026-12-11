@@ -68,7 +68,7 @@ public class Bike extends Vehicle {
         System.out.println("Registration Number : " + getRegistrationNumber());
         System.out.println("Engine Capacity     : " + this.engineCapacityCc + " cc");
         System.out.println("Helmet Included     : " + helmetText);
-        System.out.println("Price Per Day       : $" + getPricePerDay());
+        System.out.println("Price Per Day       : " + formatInr(getPricePerDay()));
         System.out.println("Customer Rating     : " + String.format("%.1f", getRating()) + " / 5.0");
         System.out.println("Availability        : " + statusText);
         System.out.println("------------------------");

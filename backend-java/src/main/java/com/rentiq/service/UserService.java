@@ -4,9 +4,11 @@ import com.rentiq.database.DatabaseConnection;
 import com.rentiq.model.Admin;
 import com.rentiq.model.Customer;
 import com.rentiq.model.User;
+import com.rentiq.model.Vehicle;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -14,34 +16,90 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 public class UserService {
 
-    public void validateUserInput(String name, String email, String phone) throws Exception {
-        if (name == null || name.trim().isEmpty()) {
-            throw new Exception("Validation Failed: User name cannot be empty or null.");
-        }
+    private static final String PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256";
+    private static final String PBKDF2_PREFIX = "pbkdf2$";
+    private static final int PBKDF2_ITERATIONS = 65536;
+    private static final int SALT_BYTES = 16;
+    private static final int HASH_BITS = 256;
+    private static final int MIN_PASSWORD_LENGTH = 6;
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    private static final Pattern INDIAN_PHONE_PATTERN = Pattern.compile("^(\\+91)?[6-9][0-9]{9}$");
 
+    public static boolean isAdmin(User user) {
+        return user instanceof Admin;
+    }
+
+    public static boolean isCustomer(User user) {
+        return user instanceof Customer;
+    }
+
+    public static void requireAdmin(User user) {
+        if (!(user instanceof Admin)) {
+            throw new SecurityException("Access Denied: Administrator privileges are required.");
+        }
+    }
+
+    public static void requireCustomer(User user) {
+        if (!(user instanceof Customer)) {
+            throw new SecurityException("Access Denied: Customer account is required.");
+        }
+    }
+
+    public static void validateEmailFormat(String email) throws Exception {
         if (email == null || email.trim().isEmpty()) {
             throw new Exception("Validation Failed: Email address cannot be empty.");
         }
-
         String cleanEmail = email.trim();
-        int atIndex = cleanEmail.indexOf('@');
-        int dotIndex = cleanEmail.lastIndexOf('.');
+        if (cleanEmail.length() > 100 || !EMAIL_PATTERN.matcher(cleanEmail).matches()) {
+            throw new Exception("Validation Failed: Invalid email format (e.g. user@example.com).");
+        }
+    }
 
-        if (atIndex <= 0 || dotIndex <= atIndex + 1 || dotIndex >= cleanEmail.length() - 1) {
-            throw new Exception("Validation Failed: Invalid email format.");
+    public static void validatePasswordInput(String password) throws Exception {
+        if (password == null || password.trim().isEmpty()) {
+            throw new Exception("Validation Failed: Password cannot be empty.");
+        }
+        if (password.length() < MIN_PASSWORD_LENGTH || password.length() > 100) {
+            throw new Exception("Validation Failed: Password must be between "
+                    + MIN_PASSWORD_LENGTH + " and 100 characters.");
+        }
+    }
+
+    public static String normalizeAndValidateIndianPhone(String phone) throws Exception {
+        if (phone == null || phone.trim().isEmpty()) {
+            throw new Exception("Validation Failed: Phone number cannot be empty.");
+        }
+        String compact = phone.trim().replaceAll("[\\s-]+", "");
+        if (!INDIAN_PHONE_PATTERN.matcher(compact).matches()) {
+            throw new Exception("Validation Failed: Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 "
+                    + "(e.g. 9876543210, +919876543210, or +91 98765 43210).");
+        }
+        return User.formatIndianPhone(compact);
+    }
+
+    public static void validatePhoneFormat(String phone) throws Exception {
+        normalizeAndValidateIndianPhone(phone);
+    }
+
+    public void validateUserInput(String name, String email, String phone) throws Exception {
+        if (name == null || name.trim().length() < 2 || name.trim().length() > 100) {
+            throw new Exception("Validation Failed: Name must be between 2 and 100 characters.");
         }
 
-        if (phone == null || phone.trim().isEmpty() || phone.trim().length() < 7) {
-            throw new Exception("Validation Failed: Invalid phone number.");
-        }
+        validateEmailFormat(email);
+        validatePhoneFormat(phone);
 
-        if (emailExists(cleanEmail)) {
+        if (emailExists(email.trim())) {
             throw new Exception("Registration Failed: Email is already registered.");
         }
     }
@@ -50,28 +108,28 @@ public class UserService {
             String password, String drivingLicense) throws Exception {
 
         validateUserInput(name, email, phone);
+        validatePasswordInput(password);
 
-        if (password == null || password.trim().isEmpty()) {
-            throw new Exception("Registration Failed: Password cannot be empty.");
+        if (drivingLicense == null || drivingLicense.trim().length() < 3 || drivingLicense.trim().length() > 50) {
+            throw new Exception("Validation Failed: Driving license must be between 3 and 50 characters.");
         }
 
-        if (drivingLicense == null || drivingLicense.trim().isEmpty()) {
-            throw new Exception("Validation Failed: Customer must provide a valid driving license.");
-        }
-
+        String normalizedPhone = normalizeAndValidateIndianPhone(phone);
         String userId = generateUserId("U");
 
         Customer customer = new Customer(
                 userId,
                 name.trim(),
-                email.trim(),
+                email.trim().toLowerCase(),
                 password,
-                phone.trim(),
+                normalizedPhone,
                 drivingLicense.trim());
 
         if (!saveUserToDatabase(customer)) {
             throw new Exception("Registration Failed: Could not save customer to database.");
         }
+
+        customer.setPassword("");
 
         System.out.println("[UserService] Successfully registered Customer: "
                 + customer.getName() + " (ID: " + customer.getUserId() + ")");
@@ -83,28 +141,34 @@ public class UserService {
             String password, String department, String adminRole) throws Exception {
 
         validateUserInput(name, email, phone);
+        validatePasswordInput(password);
 
-        if (password == null || password.trim().isEmpty()) {
-            throw new Exception("Registration Failed: Password cannot be empty.");
+        String dept = (department != null) ? department.trim() : "";
+        String role = (adminRole != null) ? adminRole.trim() : "";
+        if (dept.isEmpty() || dept.length() > 100) {
+            throw new Exception("Validation Failed: Department cannot be empty (max 100 characters).");
+        }
+        if (role.isEmpty() || role.length() > 100) {
+            throw new Exception("Validation Failed: Admin role cannot be empty (max 100 characters).");
         }
 
+        String normalizedPhone = normalizeAndValidateIndianPhone(phone);
         String userId = generateUserId("A");
-
-        String dept = (department != null) ? department.trim() : "General";
-        String role = (adminRole != null) ? adminRole.trim() : "Staff";
 
         Admin admin = new Admin(
                 userId,
                 name.trim(),
-                email.trim(),
+                email.trim().toLowerCase(),
                 password,
-                phone.trim(),
+                normalizedPhone,
                 dept,
                 role);
 
         if (!saveUserToDatabase(admin)) {
             throw new Exception("Registration Failed: Could not save admin to database.");
         }
+
+        admin.setPassword("");
 
         return admin;
     }
@@ -137,14 +201,25 @@ public class UserService {
     }
 
     public User authenticate(String email, String password) {
-        if (email == null || password == null) {
+        if (email == null || email.trim().isEmpty() || password == null || password.isEmpty()) {
+            return null;
+        }
+
+        try {
+            validateEmailFormat(email);
+        } catch (Exception e) {
             return null;
         }
 
         try {
             User user = getUserByEmailFromDatabase(email);
 
-            if (user != null && hashPassword(password).equals(user.getPassword())) {
+            if (user != null && verifyPassword(password, user.getPassword())) {
+                if (isLegacySha256Hash(user.getPassword())) {
+                    String upgradedHash = hashPassword(password);
+                    updatePasswordHashInDatabase(user.getUserId(), upgradedHash);
+                }
+                user.setPassword("");
                 return user;
             }
 
@@ -155,10 +230,36 @@ public class UserService {
         return null;
     }
 
+    public Admin authenticateAdmin(String email, String password) {
+        User user = authenticate(email, password);
+        if (user == null) {
+            return null;
+        }
+        if (!(user instanceof Admin)) {
+            throw new SecurityException("Access Denied: Only administrator accounts can use Admin Login.");
+        }
+        return (Admin) user;
+    }
+
+    private void updatePasswordHashInDatabase(String userId, String passwordHash) throws SQLException {
+        String sql = "UPDATE users SET password_hash = ? WHERE user_id = ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+                PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, passwordHash);
+            pstmt.setString(2, userId);
+            pstmt.executeUpdate();
+        }
+    }
+
     public boolean saveUserToDatabase(User user) throws SQLException {
         if (user == null || user.getUserId() == null) {
             return false;
         }
+
+        String rawOrHashed = user.getPassword();
+        String passwordHash = isPbkdf2Hash(rawOrHashed)
+                ? rawOrHashed
+                : hashPassword(rawOrHashed);
 
         String sql = "INSERT INTO users (user_id, name, email, password_hash, phone, role, "
                 + "driving_license_number, department, admin_role) "
@@ -170,8 +271,8 @@ public class UserService {
             pstmt.setString(1, user.getUserId().trim());
             pstmt.setString(2, user.getName().trim());
             pstmt.setString(3, user.getEmail().trim().toLowerCase());
-            pstmt.setString(4, hashPassword(user.getPassword()));
-            pstmt.setString(5, user.getPhone().trim());
+            pstmt.setString(4, passwordHash);
+            pstmt.setString(5, User.formatIndianPhone(user.getPhone()));
 
             if (user instanceof Admin) {
                 Admin admin = (Admin) user;
@@ -241,6 +342,11 @@ public class UserService {
         return null;
     }
 
+    public List<Customer> getAllCustomers(User actor) throws SQLException {
+        requireAdmin(actor);
+        return getAllCustomers();
+    }
+
     public List<Customer> getAllCustomers() throws SQLException {
         List<Customer> customers = new ArrayList<>();
         String sql = "SELECT user_id, name, email, phone, driving_license_number "
@@ -256,6 +362,11 @@ public class UserService {
         }
 
         return customers;
+    }
+
+    public List<Customer> searchCustomer(User actor, String query) throws SQLException {
+        requireAdmin(actor);
+        return searchCustomer(query);
     }
 
     public List<Customer> searchCustomer(String query) throws SQLException {
@@ -337,7 +448,8 @@ public class UserService {
                 System.out.println("  - Pending            : " + rs.getInt("pending_bookings"));
                 System.out.println("  - Completed          : " + rs.getInt("completed_bookings"));
                 System.out.println("  - Cancelled          : " + rs.getInt("cancelled_bookings"));
-                System.out.printf("  Revenue (Conf+Comp)  : $%.2f\n", rs.getDouble("total_revenue"));
+                System.out.println("  Revenue (Conf+Comp)  : "
+                        + Vehicle.formatInr(rs.getBigDecimal("total_revenue")));
                 System.out.println("===============================================");
             }
         }
@@ -363,13 +475,75 @@ public class UserService {
         return new Customer(id, name, email, passwordHash, phone, license);
     }
 
+    public static boolean isPbkdf2Hash(String hash) {
+        return hash != null && hash.startsWith(PBKDF2_PREFIX);
+    }
+
+    public static boolean isLegacySha256Hash(String hash) {
+        return hash != null && hash.length() == 64 && hash.matches("^[0-9a-fA-F]+$");
+    }
+
     public static String hashPassword(String rawPassword) {
-        if (rawPassword == null || rawPassword.trim().isEmpty()) {
+        if (rawPassword == null || rawPassword.isEmpty()) {
             return "";
         }
 
-        if (rawPassword.length() == 64 && rawPassword.matches("^[0-9a-fA-F]+$")) {
-            return rawPassword.toLowerCase();
+        try {
+            byte[] salt = new byte[SALT_BYTES];
+            new SecureRandom().nextBytes(salt);
+            byte[] derived = pbkdf2(rawPassword.toCharArray(), salt, PBKDF2_ITERATIONS, HASH_BITS);
+            return PBKDF2_PREFIX
+                    + PBKDF2_ITERATIONS
+                    + "$" + Base64.getEncoder().encodeToString(salt)
+                    + "$" + Base64.getEncoder().encodeToString(derived);
+        } catch (Exception e) {
+            throw new IllegalStateException("Password hashing failed.", e);
+        }
+    }
+
+    public static boolean verifyPassword(String rawPassword, String storedHash) {
+        if (rawPassword == null || rawPassword.isEmpty() || storedHash == null || storedHash.isEmpty()) {
+            return false;
+        }
+
+        if (isPbkdf2Hash(storedHash)) {
+            try {
+                String[] parts = storedHash.split("\\$");
+                if (parts.length != 4) {
+                    return false;
+                }
+                int iterations = Integer.parseInt(parts[1]);
+                byte[] salt = Base64.getDecoder().decode(parts[2]);
+                byte[] expectedHash = Base64.getDecoder().decode(parts[3]);
+                byte[] actualHash = pbkdf2(rawPassword.toCharArray(), salt, iterations, expectedHash.length * 8);
+                return MessageDigest.isEqual(actualHash, expectedHash);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        if (isLegacySha256Hash(storedHash)) {
+            byte[] actualHex = legacySha256Hex(rawPassword).getBytes(StandardCharsets.UTF_8);
+            byte[] expectedHex = storedHash.toLowerCase().getBytes(StandardCharsets.UTF_8);
+            return MessageDigest.isEqual(actualHex, expectedHex);
+        }
+
+        return false;
+    }
+
+    private static byte[] pbkdf2(char[] password, byte[] salt, int iterations, int keyLengthBits) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, keyLengthBits);
+        try {
+            SecretKeyFactory skf = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM);
+            return skf.generateSecret(spec).getEncoded();
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    public static String legacySha256Hex(String rawPassword) {
+        if (rawPassword == null || rawPassword.isEmpty()) {
+            return "";
         }
 
         try {
@@ -377,21 +551,16 @@ public class UserService {
             byte[] hash = md.digest(rawPassword.getBytes(StandardCharsets.UTF_8));
 
             StringBuilder hexString = new StringBuilder();
-
             for (byte b : hash) {
                 String hex = Integer.toHexString(0xff & b);
-
                 if (hex.length() == 1) {
                     hexString.append('0');
                 }
-
                 hexString.append(hex);
             }
-
             return hexString.toString();
-
         } catch (Exception e) {
-            throw new IllegalStateException("Password hashing failed.", e);
+            throw new IllegalStateException("Legacy SHA-256 hashing failed.", e);
         }
     }
 }

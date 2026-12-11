@@ -49,7 +49,7 @@ public class Admin extends User {
         System.out.println("Role         : Administrator (" + this.adminRole + ")");
         System.out.println("Name         : " + getName());
         System.out.println("Email        : " + getEmail());
-        System.out.println("Phone Number : " + getPhoneNumber());
+        System.out.println("Phone Number : " + getFormattedPhoneNumber());
         System.out.println("Department   : " + this.department);
         System.out.println("-------------------------");
     }

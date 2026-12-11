@@ -1,6 +1,13 @@
 package com.rentiq.model;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.NumberFormat;
+import java.util.Locale;
+
 public abstract class Vehicle implements Comparable<Vehicle> {
+    private static final Locale INDIA_LOCALE = Locale.forLanguageTag("en-IN");
+
     private String vehicleId;
     private String name;
     private String brand;
@@ -184,6 +191,43 @@ public abstract class Vehicle implements Comparable<Vehicle> {
         setAvailable(available);
     }
 
+    public static String formatInr(BigDecimal amount) {
+        BigDecimal safeAmount = (amount != null) ? amount : BigDecimal.ZERO;
+        BigDecimal scaled = safeAmount.setScale(2, RoundingMode.HALF_UP);
+        boolean negative = scaled.signum() < 0;
+        String plain = scaled.abs().toPlainString();
+
+        int dotIndex = plain.indexOf('.');
+        String intPart = (dotIndex >= 0) ? plain.substring(0, dotIndex) : plain;
+        String decPart = (dotIndex >= 0) ? plain.substring(dotIndex) : ".00";
+
+        String groupedInt;
+        if (intPart.length() <= 3) {
+            groupedInt = intPart;
+        } else {
+            String lastThree = intPart.substring(intPart.length() - 3);
+            String remaining = intPart.substring(0, intPart.length() - 3);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < remaining.length(); i++) {
+                if (i > 0 && (remaining.length() - i) % 2 == 0) {
+                    sb.append(',');
+                }
+                sb.append(remaining.charAt(i));
+            }
+            sb.append(',').append(lastThree);
+            groupedInt = sb.toString();
+        }
+
+        String symbol = NumberFormat.getCurrencyInstance(INDIA_LOCALE)
+                .getCurrency()
+                .getSymbol(INDIA_LOCALE);
+        return (negative ? "-" : "") + symbol + groupedInt + decPart;
+    }
+
+    public static String formatInr(double amount) {
+        return formatInr(BigDecimal.valueOf(amount));
+    }
+
     public void displayVehicleDetails() {
         String statusText;
         if (this.available) {
@@ -197,7 +241,7 @@ public abstract class Vehicle implements Comparable<Vehicle> {
         System.out.println("Brand & Model       : " + getName());
         System.out.println("Category            : " + this.category);
         System.out.println("Registration Number : " + this.registrationNumber);
-        System.out.println("Price Per Day       : $" + this.pricePerDay);
+        System.out.println("Price Per Day       : " + formatInr(this.pricePerDay));
         System.out.println("Customer Rating     : " + String.format("%.1f", this.rating) + " / 5.0");
         System.out.println("Availability        : " + statusText);
         System.out.println("---------------------------");

@@ -70,12 +70,28 @@ public class User {
         this.phoneNumber = phone;
     }
 
+    public static String formatIndianPhone(String phone) {
+        if (phone == null || phone.trim().isEmpty()) {
+            return "";
+        }
+        String compact = phone.trim().replaceAll("[\\s-]+", "");
+        if (compact.matches("^(\\+91)?[6-9][0-9]{9}$")) {
+            String digits10 = compact.startsWith("+91") ? compact.substring(3) : compact;
+            return "+91 " + digits10.substring(0, 5) + " " + digits10.substring(5);
+        }
+        return phone.trim();
+    }
+
+    public String getFormattedPhoneNumber() {
+        return formatIndianPhone(this.phoneNumber);
+    }
+
     public void displayUserInfo() {
         System.out.println("----- User Details -----");
         System.out.println("User ID      : " + this.userId);
         System.out.println("Name         : " + this.name);
         System.out.println("Email        : " + this.email);
-        System.out.println("Phone Number : " + this.phoneNumber);
+        System.out.println("Phone Number : " + getFormattedPhoneNumber());
         System.out.println("------------------------");
     }
 }

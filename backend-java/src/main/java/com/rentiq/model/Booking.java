@@ -174,20 +174,20 @@ public class Booking {
         if (this.customer != null) {
             System.out.println("Customer       : " + this.customer.getName() + " (ID: " + this.customer.getUserId() + ")");
             System.out.println("Driving License: " + this.customer.getDrivingLicenseNumber());
-            System.out.println("Contact Phone  : " + this.customer.getPhoneNumber());
+            System.out.println("Contact Phone  : " + this.customer.getFormattedPhoneNumber());
         }
         if (this.vehicle != null) {
             System.out.println("Vehicle Name   : " + this.vehicle.getName() + " (" + this.vehicle.getCategory() + ")");
             System.out.println("Vehicle ID     : " + this.vehicle.getVehicleId());
             System.out.println("Plate Number   : " + this.vehicle.getRegistrationNumber());
-            System.out.println("Rate Per Day   : $" + String.format("%.2f", this.vehicle.getPricePerDay()));
+            System.out.println("Rate Per Day   : " + Vehicle.formatInr(this.vehicle.getPricePerDay()));
         }
         if (this.startDate != null && this.endDate != null) {
             System.out.println("Start Date     : " + this.startDate);
             System.out.println("End Date       : " + this.endDate + " (Exclusive Checkout)");
         }
         System.out.println("Rental Duration: " + this.rentalDays + " day(s)");
-        System.out.println("Total Amount   : $" + String.format("%.2f", getTotalAmount()));
+        System.out.println("Total Amount   : " + Vehicle.formatInr(getTotalAmountDecimal()));
         System.out.println("=================================================");
     }
 }
