@@ -8,6 +8,7 @@ import com.rentiq.model.Customer;
 import com.rentiq.model.User;
 import com.rentiq.model.Vehicle;
 import com.rentiq.service.BookingService;
+import com.rentiq.service.FavouriteService;
 import com.rentiq.service.UserService;
 import com.rentiq.service.VehicleService;
 import java.math.BigDecimal;
@@ -23,14 +24,22 @@ public class ConsoleApp {
     private final UserService userService;
     private final VehicleService vehicleService;
     private final BookingService bookingService;
+    private final FavouriteService favouriteService;
     private final Scanner scanner;
     private User currentUser;
 
     public ConsoleApp(UserService userService, VehicleService vehicleService,
                       BookingService bookingService, Scanner scanner) {
+        this(userService, vehicleService, bookingService, new FavouriteService(), scanner);
+    }
+
+    public ConsoleApp(UserService userService, VehicleService vehicleService,
+                      BookingService bookingService, FavouriteService favouriteService,
+                      Scanner scanner) {
         this.userService = userService;
         this.vehicleService = vehicleService;
         this.bookingService = bookingService;
+        this.favouriteService = (favouriteService != null) ? favouriteService : new FavouriteService();
         this.scanner = scanner;
         this.currentUser = null;
     }
@@ -44,7 +53,7 @@ public class ConsoleApp {
         try {
             while (running) {
                 displayMainMenu();
-                int choice = readInt("Enter your choice (1-13): ", 1, 13);
+                int choice = readInt("Enter your choice (1-16): ", 1, 16);
 
                 switch (choice) {
                     case 1:
@@ -92,6 +101,15 @@ public class ConsoleApp {
                         handleRecentlyViewedVehicles();
                         break;
                     case 13:
+                        handleAddFavouriteVehicle();
+                        break;
+                    case 14:
+                        handleViewFavouriteVehicles();
+                        break;
+                    case 15:
+                        handleRemoveFavouriteVehicle();
+                        break;
+                    case 16:
                         System.out.println("\n[Console] Thank you for using RentIQ Vehicle Rental System. Goodbye!");
                         running = false;
                         break;
@@ -144,7 +162,10 @@ public class ConsoleApp {
         System.out.println("10. View My Bookings");
         System.out.println("11. Cancel Booking");
         System.out.println("12. Recently Viewed Vehicles");
-        System.out.println("13. Exit");
+        System.out.println("13. Add Vehicle to Favourites");
+        System.out.println("14. View Favourite Vehicles");
+        System.out.println("15. Remove Vehicle from Favourites");
+        System.out.println("16. Exit");
         System.out.println("----------------------------------------------------");
     }
 
@@ -692,6 +713,94 @@ public class ConsoleApp {
             return currentUser.getUserId();
         }
         return null;
+    }
+
+    private Customer ensureCustomerForFavourites() {
+        if (currentUser == null) {
+            System.out.println("\n[Login Required] Please login as a customer (Option 5) or register (Option 4) to manage favourite vehicles.\n");
+            return null;
+        }
+        if (!(currentUser instanceof Customer)) {
+            System.out.println("\n[Access Denied] Favourite vehicles are only available for customer accounts.\n");
+            return null;
+        }
+        return (Customer) currentUser;
+    }
+
+    private void handleAddFavouriteVehicle() {
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("           13. ADD VEHICLE TO FAVOURITES            ");
+        System.out.println("----------------------------------------------------");
+
+        Customer customer = ensureCustomerForFavourites();
+        if (customer == null) {
+            return;
+        }
+
+        System.out.print("Enter Vehicle ID to add to favourites (e.g. V101, B201): ");
+        String vehicleId = readLine();
+        if (vehicleId.isEmpty()) {
+            System.out.println("\n[Validation Error] Vehicle ID cannot be empty.\n");
+            return;
+        }
+
+        String result = favouriteService.addFavourite(customer.getUserId(), vehicleId);
+        System.out.println("\n" + result + "\n");
+    }
+
+    private void handleViewFavouriteVehicles() {
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("            14. VIEW FAVOURITE VEHICLES             ");
+        System.out.println("----------------------------------------------------");
+
+        Customer customer = ensureCustomerForFavourites();
+        if (customer == null) {
+            return;
+        }
+
+        try {
+            List<Vehicle> favourites = favouriteService.getFavourites(customer.getUserId());
+            if (favourites.isEmpty()) {
+                System.out.println("You have no favourite vehicles saved yet. Use Option 13 to add one!\n");
+            } else {
+                printVehicleTable("Favourite Vehicles (" + customer.getName() + ")", favourites);
+            }
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to load favourite vehicles: " + e.getMessage() + "\n");
+        }
+    }
+
+    private void handleRemoveFavouriteVehicle() {
+        System.out.println("\n----------------------------------------------------");
+        System.out.println("          15. REMOVE VEHICLE FROM FAVOURITES        ");
+        System.out.println("----------------------------------------------------");
+
+        Customer customer = ensureCustomerForFavourites();
+        if (customer == null) {
+            return;
+        }
+
+        try {
+            List<Vehicle> favourites = favouriteService.getFavourites(customer.getUserId());
+            if (favourites.isEmpty()) {
+                System.out.println("You have no favourite vehicles to remove.\n");
+                return;
+            }
+            printVehicleTable("Your Favourite Vehicles", favourites);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to load favourite vehicles: " + e.getMessage() + "\n");
+            return;
+        }
+
+        System.out.print("Enter Vehicle ID to remove from favourites: ");
+        String vehicleId = readLine();
+        if (vehicleId.isEmpty()) {
+            System.out.println("\n[Validation Error] Vehicle ID cannot be empty.\n");
+            return;
+        }
+
+        String result = favouriteService.removeFavourite(customer.getUserId(), vehicleId);
+        System.out.println("\n" + result + "\n");
     }
 
     // ==================== ADMIN DASHBOARD & MANAGEMENT ====================

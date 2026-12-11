@@ -1,6 +1,7 @@
 package com.rentiq;
 
 import com.rentiq.service.BookingService;
+import com.rentiq.service.FavouriteService;
 import com.rentiq.service.UserService;
 import com.rentiq.service.VehicleService;
 import com.rentiq.ui.ConsoleApp;
@@ -22,6 +23,7 @@ public class Main {
         UserService userService = new UserService();
         VehicleService vehicleService = new VehicleService();
         BookingService bookingService = new BookingService();
+        FavouriteService favouriteService = new FavouriteService();
 
         try {
             vehicleService.loadVehiclesFromDatabase();
@@ -42,6 +44,7 @@ public class Main {
                 userService,
                 vehicleService,
                 bookingService,
+                favouriteService,
                 scanner
         );
 
