@@ -132,3 +132,27 @@ CREATE TABLE IF NOT EXISTS recently_viewed_vehicles (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE INDEX idx_recently_viewed_user_time ON recently_viewed_vehicles (user_id, viewed_at DESC);
+
+-- ----------------------------------------------------------------------------
+-- Table 5: favourite_vehicles
+-- Persists per-customer favourite vehicles across sessions and restarts
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS favourite_vehicles (
+    favourite_id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id VARCHAR(50) NOT NULL,
+    vehicle_id VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT pk_favourite_vehicles PRIMARY KEY (favourite_id),
+    CONSTRAINT uq_favourite_user_vehicle UNIQUE (user_id, vehicle_id),
+    CONSTRAINT fk_favourite_user FOREIGN KEY (user_id)
+        REFERENCES users (user_id)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    CONSTRAINT fk_favourite_vehicle FOREIGN KEY (vehicle_id)
+        REFERENCES vehicles (vehicle_id)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE INDEX idx_favourites_user_created ON favourite_vehicles (user_id, created_at DESC);
