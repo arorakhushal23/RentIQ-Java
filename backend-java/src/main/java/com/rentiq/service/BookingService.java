@@ -7,6 +7,8 @@ import com.rentiq.model.Car;
 import com.rentiq.model.Customer;
 import com.rentiq.model.Vehicle;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -14,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -21,69 +24,206 @@ import java.util.UUID;
 
 public class BookingService {
 
+    public static void validateBookingDates(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("Start date and end date cannot be null.");
+        }
+        if (startDate.isBefore(LocalDate.now())) {
+            throw new IllegalArgumentException("Start date cannot be in the past.");
+        }
+        if (!endDate.isAfter(startDate)) {
+            throw new IllegalArgumentException("End date must be after start date (minimum 1 rental day).");
+        }
+    }
+
+    public static int calculateRentalDays(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null || !endDate.isAfter(startDate)) {
+            throw new IllegalArgumentException("End date must be after start date.");
+        }
+        return (int) ChronoUnit.DAYS.between(startDate, endDate);
+    }
+
+    public static BigDecimal calculateTotalAmount(BigDecimal pricePerDay, int rentalDays) {
+        if (pricePerDay == null || pricePerDay.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Price per day must be non-negative.");
+        }
+        if (rentalDays <= 0) {
+            throw new IllegalArgumentException("Rental duration must be at least 1 day.");
+        }
+        return pricePerDay.multiply(BigDecimal.valueOf(rentalDays)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    public static boolean datesOverlap(LocalDate newStart, LocalDate newEnd,
+                                       LocalDate existingStart, LocalDate existingEnd) {
+        if (newStart == null || newEnd == null || existingStart == null || existingEnd == null) {
+            return false;
+        }
+        return newStart.isBefore(existingEnd) && newEnd.isAfter(existingStart);
+    }
+
+    public BigDecimal getVehiclePriceFromDatabase(String vehicleId) throws Exception {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            throw new Exception("Vehicle ID cannot be empty.");
+        }
+
+        String sql = "SELECT price_per_day FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setString(1, vehicleId.trim());
+
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) {
+                    throw new Exception("Vehicle '" + vehicleId.trim() + "' was not found in database.");
+                }
+                return rs.getBigDecimal("price_per_day");
+            }
+        }
+    }
+
+    public boolean isVehicleAvailableForDates(String vehicleId, LocalDate startDate, LocalDate endDate) throws Exception {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) {
+            throw new Exception("Vehicle ID cannot be empty.");
+        }
+        validateBookingDates(startDate, endDate);
+
+        String vehicleSql = "SELECT availability_status FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?)";
+        String overlapSql = "SELECT COUNT(*) FROM bookings "
+                + "WHERE UPPER(vehicle_id) = UPPER(?) "
+                + "AND booking_status IN ('CONFIRMED', 'PENDING') "
+                + "AND start_date < ? AND end_date > ?";
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            try (PreparedStatement vehicleStmt = connection.prepareStatement(vehicleSql)) {
+                vehicleStmt.setString(1, vehicleId.trim());
+                try (ResultSet rs = vehicleStmt.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new Exception("Vehicle '" + vehicleId.trim() + "' was not found.");
+                    }
+                    if ("MAINTENANCE".equalsIgnoreCase(rs.getString("availability_status"))) {
+                        return false;
+                    }
+                }
+            }
+
+            try (PreparedStatement overlapStmt = connection.prepareStatement(overlapSql)) {
+                overlapStmt.setString(1, vehicleId.trim());
+                overlapStmt.setDate(2, Date.valueOf(endDate));
+                overlapStmt.setDate(3, Date.valueOf(startDate));
+                try (ResultSet rs = overlapStmt.executeQuery()) {
+                    return rs.next() && rs.getInt(1) == 0;
+                }
+            }
+        }
+    }
+
     public Booking createBooking(Customer customer, Vehicle vehicle, int rentalDays) throws Exception {
-        if (customer == null) {
-            throw new Exception("Booking Creation Failed: Customer cannot be null.");
-        }
-
-        if (vehicle == null) {
-            throw new Exception("Booking Creation Failed: Vehicle cannot be null.");
-        }
-
         if (rentalDays <= 0) {
             throw new Exception("Booking Creation Failed: Rental duration must be at least 1 day.");
         }
+        LocalDate startDate = LocalDate.now();
+        LocalDate endDate = startDate.plusDays(rentalDays);
+        return createBooking(customer, vehicle, startDate, endDate);
+    }
 
+    public Booking createBooking(Customer customer, Vehicle vehicle,
+                                 LocalDate startDate, LocalDate endDate) throws Exception {
+        if (customer == null || customer.getUserId() == null || customer.getUserId().trim().isEmpty()) {
+            throw new Exception("Booking Creation Failed: Valid customer login is required.");
+        }
+
+        if (vehicle == null || vehicle.getVehicleId() == null || vehicle.getVehicleId().trim().isEmpty()) {
+            throw new Exception("Booking Creation Failed: Vehicle cannot be null.");
+        }
+
+        try {
+            validateBookingDates(startDate, endDate);
+        } catch (IllegalArgumentException e) {
+            throw new Exception("Booking Creation Failed: " + e.getMessage(), e);
+        }
+
+        int rentalDays = calculateRentalDays(startDate, endDate);
         String bookingId = "BK-" + UUID.randomUUID().toString()
                 .substring(0, 8).toUpperCase();
 
-        Booking booking = new Booking(bookingId, customer, vehicle, rentalDays);
+        String lockVehicleSql = "SELECT vehicle_id, price_per_day, availability_status "
+                + "FROM vehicles WHERE UPPER(vehicle_id) = UPPER(?) FOR UPDATE";
 
-        String checkSql = "SELECT availability_status FROM vehicles "
-                + "WHERE vehicle_id = ? FOR UPDATE";
+        String overlapSql = "SELECT COUNT(*) FROM bookings "
+                + "WHERE UPPER(vehicle_id) = UPPER(?) "
+                + "AND booking_status IN ('CONFIRMED', 'PENDING') "
+                + "AND start_date < ? AND end_date > ?";
 
         String updateVehicleSql = "UPDATE vehicles SET availability_status = 'RENTED' "
-                + "WHERE vehicle_id = ? AND availability_status = 'AVAILABLE'";
+                + "WHERE vehicle_id = ? AND availability_status <> 'MAINTENANCE'";
 
         String insertBookingSql = "INSERT INTO bookings "
                 + "(booking_id, user_id, vehicle_id, start_date, end_date, "
                 + "rental_days, total_amount, booking_status) "
-                + "VALUES (?, ?, ?, CURRENT_DATE, "
-                + "DATE_ADD(CURRENT_DATE, INTERVAL ? DAY), ?, ?, 'CONFIRMED')";
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, 'CONFIRMED')";
+
+        BigDecimal dbPricePerDay;
+        BigDecimal totalAmount;
+        String dbVehicleId;
 
         try (Connection connection = DatabaseConnection.getConnection()) {
             connection.setAutoCommit(false);
 
             try {
-                try (PreparedStatement checkStatement = connection.prepareStatement(checkSql)) {
-                    checkStatement.setString(1, vehicle.getVehicleId());
+                String currentStatus;
+                try (PreparedStatement lockStatement = connection.prepareStatement(lockVehicleSql)) {
+                    lockStatement.setString(1, vehicle.getVehicleId().trim());
 
-                    try (ResultSet resultSet = checkStatement.executeQuery()) {
-                        if (!resultSet.next()
-                                || !"AVAILABLE".equalsIgnoreCase(
-                                        resultSet.getString("availability_status"))) {
-                            throw new SQLException("Vehicle is not available for booking.");
+                    try (ResultSet resultSet = lockStatement.executeQuery()) {
+                        if (!resultSet.next()) {
+                            throw new SQLException("Vehicle '" + vehicle.getVehicleId() + "' was not found.");
+                        }
+                        dbVehicleId = resultSet.getString("vehicle_id");
+                        dbPricePerDay = resultSet.getBigDecimal("price_per_day");
+                        currentStatus = resultSet.getString("availability_status");
+                    }
+                }
+
+                if ("MAINTENANCE".equalsIgnoreCase(currentStatus)) {
+                    throw new SQLException("Vehicle '" + dbVehicleId
+                            + "' is currently under MAINTENANCE and cannot be booked.");
+                }
+
+                try (PreparedStatement overlapStatement = connection.prepareStatement(overlapSql)) {
+                    overlapStatement.setString(1, dbVehicleId);
+                    overlapStatement.setDate(2, Date.valueOf(endDate));
+                    overlapStatement.setDate(3, Date.valueOf(startDate));
+
+                    try (ResultSet overlapRs = overlapStatement.executeQuery()) {
+                        if (overlapRs.next() && overlapRs.getInt(1) > 0) {
+                            throw new SQLException("Vehicle '" + dbVehicleId
+                                    + "' is already booked for overlapping dates ("
+                                    + startDate + " to " + endDate + ").");
                         }
                     }
                 }
 
-                try (PreparedStatement updateStatement = connection.prepareStatement(updateVehicleSql)) {
-                    updateStatement.setString(1, vehicle.getVehicleId());
-
-                    if (updateStatement.executeUpdate() != 1) {
-                        throw new SQLException("Vehicle availability could not be updated.");
-                    }
-                }
+                totalAmount = calculateTotalAmount(dbPricePerDay, rentalDays);
 
                 try (PreparedStatement insertStatement = connection.prepareStatement(insertBookingSql)) {
-                    insertStatement.setString(1, booking.getBookingId());
-                    insertStatement.setString(2, customer.getUserId());
-                    insertStatement.setString(3, vehicle.getVehicleId());
-                    insertStatement.setInt(4, rentalDays);
-                    insertStatement.setInt(5, rentalDays);
-                    insertStatement.setDouble(6, booking.getTotalAmount());
+                    insertStatement.setString(1, bookingId);
+                    insertStatement.setString(2, customer.getUserId().trim());
+                    insertStatement.setString(3, dbVehicleId);
+                    insertStatement.setDate(4, Date.valueOf(startDate));
+                    insertStatement.setDate(5, Date.valueOf(endDate));
+                    insertStatement.setInt(6, rentalDays);
+                    insertStatement.setBigDecimal(7, totalAmount);
 
                     insertStatement.executeUpdate();
+                }
+
+                LocalDate today = LocalDate.now();
+                if (!startDate.isAfter(today) && endDate.isAfter(today)) {
+                    try (PreparedStatement updateStatement = connection.prepareStatement(updateVehicleSql)) {
+                        updateStatement.setString(1, dbVehicleId);
+                        updateStatement.executeUpdate();
+                    }
                 }
 
                 connection.commit();
@@ -99,9 +239,13 @@ public class BookingService {
             throw new Exception("Booking could not be saved: " + e.getMessage(), e);
         }
 
-        vehicle.bookVehicle();
-        booking.setStartDate(LocalDate.now());
-        booking.setEndDate(LocalDate.now().plusDays(rentalDays));
+        vehicle.setPricePerDay(dbPricePerDay.doubleValue());
+        if (!startDate.isAfter(LocalDate.now()) && endDate.isAfter(LocalDate.now())) {
+            vehicle.bookVehicle();
+        }
+
+        Booking booking = new Booking(bookingId, customer, vehicle, startDate, endDate);
+        booking.setTotalAmountDecimal(totalAmount);
         booking.setBookingDate(new Timestamp(System.currentTimeMillis()));
 
         System.out.println("[BookingService] Booking successfully created! Booking ID: "
@@ -419,7 +563,7 @@ public class BookingService {
             booking.setEndDate(endSqlDate.toLocalDate());
         }
         booking.setBookingDate(resultSet.getTimestamp("created_at"));
-        booking.setTotalAmount(resultSet.getDouble("total_amount"));
+        booking.setTotalAmountDecimal(resultSet.getBigDecimal("total_amount"));
         booking.setBookingStatus(resultSet.getString("booking_status"));
 
         return booking;

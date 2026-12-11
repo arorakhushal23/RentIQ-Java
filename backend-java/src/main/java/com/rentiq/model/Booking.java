@@ -1,7 +1,10 @@
 package com.rentiq.model;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 
 public class Booking {
 
@@ -15,10 +18,11 @@ public class Booking {
     private LocalDate endDate;
     private Timestamp bookingDate;
     private int rentalDays;
-    private double totalAmount;
+    private BigDecimal totalAmountDecimal;
     private String bookingStatus;
 
     public Booking() {
+        this.totalAmountDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         totalBookingsCount++;
     }
 
@@ -31,7 +35,24 @@ public class Booking {
         this.customer = customer;
         this.vehicle = vehicle;
         this.rentalDays = rentalDays;
-        this.totalAmount = calculateRentalCost();
+        this.totalAmountDecimal = calculateRentalCostDecimal();
+        this.bookingStatus = "CONFIRMED";
+        totalBookingsCount++;
+    }
+
+    public Booking(String bookingId, Customer customer, Vehicle vehicle,
+                   LocalDate startDate, LocalDate endDate) {
+        this.bookingId = bookingId;
+        this.customer = customer;
+        this.vehicle = vehicle;
+        this.startDate = startDate;
+        this.endDate = endDate;
+        if (startDate != null && endDate != null && endDate.isAfter(startDate)) {
+            this.rentalDays = (int) ChronoUnit.DAYS.between(startDate, endDate);
+        } else {
+            this.rentalDays = 0;
+        }
+        this.totalAmountDecimal = calculateRentalCostDecimal();
         this.bookingStatus = "CONFIRMED";
         totalBookingsCount++;
     }
@@ -45,11 +66,17 @@ public class Booking {
         return totalBookingsCount;
     }
 
-    public double calculateRentalCost() {
+    public BigDecimal calculateRentalCostDecimal() {
         if (this.vehicle != null && this.rentalDays > 0) {
-            return this.vehicle.calculateRentalCost(this.rentalDays);
+            return BigDecimal.valueOf(this.vehicle.getPricePerDay())
+                    .multiply(BigDecimal.valueOf(this.rentalDays))
+                    .setScale(2, RoundingMode.HALF_UP);
         }
-        return 0.0;
+        return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    public double calculateRentalCost() {
+        return calculateRentalCostDecimal().doubleValue();
     }
 
     public String getBookingId() {
@@ -66,7 +93,7 @@ public class Booking {
 
     public void setCustomer(Customer customer) {
         this.customer = customer;
-        this.totalAmount = calculateRentalCost();
+        this.totalAmountDecimal = calculateRentalCostDecimal();
     }
 
     public Vehicle getVehicle() {
@@ -75,7 +102,7 @@ public class Booking {
 
     public void setVehicle(Vehicle vehicle) {
         this.vehicle = vehicle;
-        this.totalAmount = calculateRentalCost();
+        this.totalAmountDecimal = calculateRentalCostDecimal();
     }
 
     public LocalDate getStartDate() {
@@ -108,15 +135,25 @@ public class Booking {
 
     public void setRentalDays(int rentalDays) {
         this.rentalDays = rentalDays;
-        this.totalAmount = calculateRentalCost();
+        this.totalAmountDecimal = calculateRentalCostDecimal();
+    }
+
+    public BigDecimal getTotalAmountDecimal() {
+        return this.totalAmountDecimal;
+    }
+
+    public void setTotalAmountDecimal(BigDecimal totalAmountDecimal) {
+        this.totalAmountDecimal = (totalAmountDecimal != null)
+                ? totalAmountDecimal.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
     }
 
     public double getTotalAmount() {
-        return this.totalAmount;
+        return this.totalAmountDecimal.doubleValue();
     }
 
     public void setTotalAmount(double totalAmount) {
-        this.totalAmount = totalAmount;
+        this.totalAmountDecimal = BigDecimal.valueOf(totalAmount).setScale(2, RoundingMode.HALF_UP);
     }
 
     public String getBookingStatus() {
@@ -140,15 +177,17 @@ public class Booking {
             System.out.println("Contact Phone  : " + this.customer.getPhoneNumber());
         }
         if (this.vehicle != null) {
-            System.out.println("Vehicle        : " + this.vehicle.getName() + " [" + this.vehicle.getVehicleId() + "] (" + this.vehicle.getCategory() + ")");
+            System.out.println("Vehicle Name   : " + this.vehicle.getName() + " (" + this.vehicle.getCategory() + ")");
+            System.out.println("Vehicle ID     : " + this.vehicle.getVehicleId());
             System.out.println("Plate Number   : " + this.vehicle.getRegistrationNumber());
             System.out.println("Rate Per Day   : $" + String.format("%.2f", this.vehicle.getPricePerDay()));
         }
         if (this.startDate != null && this.endDate != null) {
-            System.out.println("Rental Dates   : " + this.startDate + " to " + this.endDate);
+            System.out.println("Start Date     : " + this.startDate);
+            System.out.println("End Date       : " + this.endDate + " (Exclusive Checkout)");
         }
         System.out.println("Rental Duration: " + this.rentalDays + " day(s)");
-        System.out.println("Total Amount   : $" + String.format("%.2f", this.totalAmount));
+        System.out.println("Total Amount   : $" + String.format("%.2f", getTotalAmount()));
         System.out.println("=================================================");
     }
 }

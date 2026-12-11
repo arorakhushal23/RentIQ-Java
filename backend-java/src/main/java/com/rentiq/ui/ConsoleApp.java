@@ -10,7 +10,11 @@ import com.rentiq.model.Vehicle;
 import com.rentiq.service.BookingService;
 import com.rentiq.service.UserService;
 import com.rentiq.service.VehicleService;
+import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
@@ -427,52 +431,85 @@ public class ConsoleApp {
         System.out.print("Enter Vehicle ID to book (e.g. V101, B201): ");
         String vehicleId = readLine();
 
-        Vehicle vehicle = vehicleService.searchVehicleById(vehicleId);
+        Vehicle vehicle;
+        try {
+            vehicle = vehicleService.getVehicleById(vehicleId);
+        } catch (SQLException e) {
+            System.out.println("[Database Error] Unable to verify vehicle: " + e.getMessage() + "\n");
+            return;
+        }
 
         if (vehicle == null) {
             System.out.println("[Error] Vehicle with ID '" + vehicleId + "' does not exist.\n");
             return;
         }
 
-        if (!vehicle.isAvailable()) {
-            System.out.println("[Error] Vehicle '" + vehicle.getName()
-                    + "' is currently unavailable for rent.\n");
+        if ("MAINTENANCE".equalsIgnoreCase(vehicle.getAvailabilityStatus())) {
+            System.out.println("[Unavailable] Vehicle '" + vehicle.getName()
+                    + "' [" + vehicle.getVehicleId() + "] is currently under MAINTENANCE and cannot be booked.\n");
             return;
         }
 
         vehicleService.recordRecentlyViewed(vehicle);
 
-        System.out.print("Enter Rental Duration in Days (min 1): ");
-        int days = readInt("", 1, 365);
+        LocalDate today = LocalDate.now();
+        LocalDate startDate;
+        while (true) {
+            startDate = readLocalDate("Enter Rental Start Date (yyyy-MM-dd): ");
+            if (!startDate.isBefore(today)) {
+                break;
+            }
+            System.out.println("[Validation Error] Start date cannot be in the past (" + today + " or later).");
+        }
 
-        double totalAmount = vehicle.getPricePerDay() * days;
+        LocalDate endDate;
+        while (true) {
+            endDate = readLocalDate("Enter Rental End Date (yyyy-MM-dd, exclusive checkout): ");
+            if (endDate.isAfter(startDate)) {
+                break;
+            }
+            System.out.println("[Validation Error] End date must be after start date (" + startDate + ") for at least 1 rental day.");
+        }
 
-        System.out.println("\n================ BOOKING QUOTATION ================");
-        System.out.println("Customer       : " + customerToBook.getName()
-                + " [" + customerToBook.getUserId() + "]");
-        System.out.println("Vehicle        : " + vehicle.getName()
-                + " [" + vehicle.getVehicleId() + "]");
-        System.out.println("Daily Rate     : $" + String.format("%.2f", vehicle.getPricePerDay()) + " / day");
-        System.out.println("Duration       : " + days + " day(s)");
-        System.out.println("Total Amount   : $" + String.format("%.2f", totalAmount));
-        System.out.println("===================================================");
+        try {
+            if (!bookingService.isVehicleAvailableForDates(vehicle.getVehicleId(), startDate, endDate)) {
+                System.out.println("\n[Unavailable] Vehicle '" + vehicle.getName()
+                        + "' [" + vehicle.getVehicleId() + "] is not available from "
+                        + startDate + " to " + endDate + " (overlapping active booking exists).\n");
+                return;
+            }
 
-        System.out.print("Confirm this booking? (y/N): ");
-        String confirm = readLine();
+            BigDecimal ratePerDay = bookingService.getVehiclePriceFromDatabase(vehicle.getVehicleId());
+            int days = BookingService.calculateRentalDays(startDate, endDate);
+            BigDecimal totalAmount = BookingService.calculateTotalAmount(ratePerDay, days);
 
-        if ("y".equalsIgnoreCase(confirm)) {
-            try {
-                Booking booking = bookingService.createBooking(customerToBook, vehicle, days);
+            System.out.println("\n================ BOOKING QUOTATION ================");
+            System.out.println("Customer       : " + customerToBook.getName()
+                    + " [" + customerToBook.getUserId() + "]");
+            System.out.println("Vehicle        : " + vehicle.getName()
+                    + " [" + vehicle.getVehicleId() + "]");
+            System.out.println("Start Date     : " + startDate);
+            System.out.println("End Date       : " + endDate + " (Exclusive Checkout)");
+            System.out.println("Daily Rate     : $" + String.format("%.2f", ratePerDay) + " / day");
+            System.out.println("Duration       : " + days + " day(s)");
+            System.out.println("Total Amount   : $" + String.format("%.2f", totalAmount));
+            System.out.println("===================================================");
+
+            System.out.print("Confirm this booking? (y/N): ");
+            String confirm = readLine();
+
+            if ("y".equalsIgnoreCase(confirm)) {
+                Booking booking = bookingService.createBooking(customerToBook, vehicle, startDate, endDate);
+                vehicleService.loadVehiclesFromDatabase();
 
                 System.out.println("\n[Success] Vehicle booked successfully!");
                 booking.displayBookingDetails();
-
-            } catch (Exception e) {
-                System.out.println("\n[Booking Error] " + e.getMessage() + "\n");
+            } else {
+                System.out.println("[Cancelled] Booking discarded.\n");
             }
 
-        } else {
-            System.out.println("[Cancelled] Booking discarded.\n");
+        } catch (Exception e) {
+            System.out.println("\n[Booking Error] " + e.getMessage() + "\n");
         }
     }
 
@@ -532,16 +569,41 @@ public class ConsoleApp {
         System.out.println("               10. CANCEL A BOOKING                  ");
         System.out.println("----------------------------------------------------");
 
-        System.out.print("Enter Booking ID to cancel (e.g. BK-1001): ");
-        String bookingId = readLine();
+        String bookingId = readNonEmptyLine("Enter Booking ID to cancel (e.g. BK-1001): ");
 
         try {
-            boolean success = bookingService.cancelBooking(bookingId);
+            Booking booking = bookingService.getBookingById(bookingId);
+            if (booking == null) {
+                System.out.println("[Not Found] No booking found with ID '" + bookingId + "'.\n");
+                return;
+            }
+
+            if (currentUser instanceof Customer
+                    && booking.getCustomer() != null
+                    && !booking.getCustomer().getUserId().equalsIgnoreCase(currentUser.getUserId())) {
+                System.out.println("[Access Denied] You can only cancel your own bookings.\n");
+                return;
+            }
+
+            booking.displayBookingDetails();
+
+            String status = booking.getBookingStatus();
+            if (!"CONFIRMED".equalsIgnoreCase(status) && !"PENDING".equalsIgnoreCase(status)) {
+                System.out.println("[Cancellation Blocked] Booking with status '" + status
+                        + "' cannot be cancelled.\n");
+                return;
+            }
+
+            if (!readYesNo("Confirm cancellation of booking " + booking.getBookingId() + "? (y/N): ", false)) {
+                System.out.println("[Cancelled] Booking cancellation aborted.\n");
+                return;
+            }
+
+            boolean success = bookingService.cancelBooking(booking.getBookingId());
 
             if (success) {
-                System.out.println("\n[Success] Booking " + bookingId + " has been cancelled.");
+                System.out.println("\n[Success] Booking " + booking.getBookingId() + " has been cancelled.");
                 vehicleService.loadVehiclesFromDatabase();
-
             }
 
         } catch (Exception e) {
@@ -1277,9 +1339,9 @@ public class ConsoleApp {
             return;
         }
 
-        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-10s | %-10s\n",
-                "Booking ID", "Customer", "Vehicle", "Booked On", "Rental Dates", "Amount", "Status");
-        System.out.println("-------------------------------------------------------------------------------------------------------------------------");
+        System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4s | %-10s | %-10s\n",
+                "Booking ID", "Customer", "Vehicle", "Booked On", "Rental Dates", "Days", "Amount", "Status");
+        System.out.println("--------------------------------------------------------------------------------------------------------------------------------");
 
         for (Booking b : bookings) {
             String custText = b.getCustomer() != null
@@ -1293,18 +1355,19 @@ public class ConsoleApp {
                     : "N/A";
             String rentalDates = (b.getStartDate() != null && b.getEndDate() != null)
                     ? b.getStartDate() + " -> " + b.getEndDate()
-                    : b.getRentalDays() + " day(s)";
+                    : "-";
 
-            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | $%-9.2f | %-10s\n",
+            System.out.printf("%-11s | %-20s | %-22s | %-10s | %-24s | %-4d | $%-9.2f | %-10s\n",
                     truncate(b.getBookingId(), 11),
                     truncate(custText, 20),
                     truncate(vehText, 22),
                     bookedOn,
                     truncate(rentalDates, 24),
+                    b.getRentalDays(),
                     b.getTotalAmount(),
                     b.getBookingStatus());
         }
-        System.out.println("=========================================================================================================================\n");
+        System.out.println("================================================================================================================================\n");
     }
 
     private String truncate(String text, int maxLength) {
@@ -1335,6 +1398,18 @@ public class ConsoleApp {
             return defaultYes;
         }
         return "y".equalsIgnoreCase(ans) || "yes".equalsIgnoreCase(ans);
+    }
+
+    private LocalDate readLocalDate(String prompt) {
+        while (true) {
+            System.out.print(prompt);
+            String line = readLine();
+            try {
+                return LocalDate.parse(line, DateTimeFormatter.ISO_LOCAL_DATE);
+            } catch (DateTimeParseException e) {
+                System.out.println("[Validation Error] Invalid date. Please enter a valid date in yyyy-MM-dd format (e.g. 2026-12-15).");
+            }
+        }
     }
 
     private double readDouble(String prompt, double min, double max) {
